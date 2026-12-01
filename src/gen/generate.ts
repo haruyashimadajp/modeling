@@ -74,9 +74,19 @@ export function generateCity(opts: GenOptions, progress: Progress = () => undefi
   // CJS build (Node), so AO is not part of the structural determinism contract.
   let h = 0x811c9dc5;
   let hAo = 0x811c9dc5;
+  // Positions quantised to 0.1 mm: values derived from trig/hypot can differ in the last float64 ulp between
+  // V8 builds, which occasionally flips a float32 rounding.
+  const q = (a: Float32Array, s: number) => {
+    const o = new Int32Array(a.length);
+    for (let i = 0; i < a.length; i++) o[i] = Math.round(a[i] * s);
+    return new Uint8Array(o.buffer);
+  };
   for (const c of chunks) {
-    h = fnv(h, new Uint8Array(c.position.buffer));
-    h = fnv(h, new Uint8Array(c.normal.buffer));
+    h = fnv(h, q(c.position, 1e4));
+    // Normals quantised (they come from hypot/trig, whose last ulp can differ between V8 builds).
+    const qn = new Int16Array(c.normal.length);
+    for (let i = 0; i < qn.length; i++) qn[i] = Math.round(c.normal[i] * 1000);
+    h = fnv(h, new Uint8Array(qn.buffer));
     const noAo = c.surf.slice();
     const ao = new Uint8Array(noAo.length / 4);
     for (let i = 0; i < ao.length; i++) {
@@ -87,7 +97,7 @@ export function generateCity(opts: GenOptions, progress: Progress = () => undefi
     hAo = fnv(hAo, ao);
     h = fnv(h, new Uint8Array(c.index.buffer));
   }
-  h = fnv(h, new Uint8Array(collider.buffer));
+  h = fnv(h, q(collider, 1e4));
   h = fnv(h, new Uint8Array(new Float32Array(water).buffer));
   h = fnv(h, new Uint8Array(backdrop.boxes.buffer));
   // Floats are rounded to 1e-5 before hashing: Math.atan2/hypot results can differ in the last ulp between

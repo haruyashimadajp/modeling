@@ -154,7 +154,9 @@ Findings: Reviewer A (art) 0 critical, 6 major, 5 minor; Reviewer B (engineering
 (Both reviewers hit an API usage limit mid-run and were resumed after the reset.)
 Fixed:
 - [A maj] Browser vs Node hash differed on seeds 2 and 4 -> Math.atan2/hypot differ in the last ulp between Node's
-  and Chromium's V8 (only viewpoint angles); floats in the hashed JSON are rounded to 1e-5.
+  and Chromium's V8 (only viewpoint angles); floats in the hashed JSON are rounded to 1e-5. Adding raw normals
+  to the hash exposed the same effect in geometry, so the hash now uses positions/colliders quantised to 0.1 mm
+  and normals to 1e-3 (the city itself is unchanged; the contract is "identical to 0.1 mm").
 - [A maj] Courtyard reflection worked only on seed 1 -> camera nearly level (pitch -0.08); courtyard faces get
   denser sign stacks starting at 2.8 m and all signs below 10 m are lit; test:gen now projects each source's
   mirror image and requires >= 6 inside the pool and the frame (19-36 on seeds 1-16).
