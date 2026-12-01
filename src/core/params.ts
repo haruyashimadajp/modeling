@@ -26,6 +26,8 @@ export interface AppParams {
   tm: 'neutral' | 'neutral-stock' | 'agx' | 'aces';
   /** Shot mode only: let simulation time run (to check TAA under motion). */
   motion: boolean;
+  /** Debug overrides of preset features: ?taa=0, ?bloom=0, ?refl=0. */
+  overrides: { taa?: boolean; bloom?: boolean; refl?: number };
 }
 
 function parseIntSafe(v: string | null, fallback: number): number {
@@ -59,5 +61,10 @@ export function readParams(search: string = window.location.search): AppParams {
     scene: q.get('scene') === 'test' ? 'test' : 'city',
     tm: (['neutral-stock', 'agx', 'aces'] as const).find((t) => t === q.get('tm')) ?? 'neutral',
     motion: flag('motion'),
+    overrides: {
+      ...(q.has('taa') ? { taa: flag('taa') } : {}),
+      ...(q.has('bloom') ? { bloom: flag('bloom') } : {}),
+      ...(q.has('refl') ? { refl: Number(q.get('refl')) || 0 } : {}),
+    },
   };
 }

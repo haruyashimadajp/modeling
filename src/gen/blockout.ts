@@ -4,12 +4,13 @@
 
 import { Rng, hash3f } from './rng';
 import type { MeshBuilder, ColliderBuilder, V3 } from './builder';
-import type { Circulation, Layout, Light, Rect, Tower, Walkway } from './types';
+import type { Circulation, HeroLight, Layout, Light, Rect, Tower, Walkway } from './types';
 import { BAY, FLOOR_H, HALF, MAT, rectW, rectD } from './types';
 import { CORE, coreFrame } from './circulation';
 
 export interface BlockoutOut {
   lights: Light[];
+  heroLights: HeroLight[];
   water: number[];
 }
 
@@ -810,17 +811,22 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     }
   }
 
-  // Rooftop: one sign still flickering on the dead rooftop tower (visible from the rooftop and the bridge).
+  // Rooftop: one sign still flickering on the dead rooftop tower, on the side parapet facing outward
+  // (seen from the bridge and as you walk out, not blocking the skyline view).
   {
     const r = R.rect;
     const y = R.height + R.parapet;
     const doorE = core.doorFace === 'E';
-    const x0 = doorE ? r.x0 + 1.0 : r.x1 - 4.6;
-    mb.beam([x0 + 0.3, R.height, r.z0 + 0.6], [x0 + 0.3, y + 2.8, r.z0 + 0.6], 0.1, 0.1, MAT.RUST);
-    mb.beam([x0 + 3.3, R.height, r.z0 + 0.6], [x0 + 3.3, y + 2.8, r.z0 + 0.6], 0.1, 0.1, MAT.RUST);
-    mb.box(x0, y + 1.2, r.z0 + 0.5, x0 + 3.6, y + 2.6, r.z0 + 0.7, MAT.METAL);
-    mb.box(x0 + 0.1, y + 1.3, r.z0 + 0.7, x0 + 1.9, y + 2.5, r.z0 + 0.712, MAT.EMISSIVE_MAGENTA, { skip: ['nz'] });
-    lights.push({ pos: { x: x0 + 1, y: y + 1.9, z: r.z0 + 1.4 }, color: [1.0, 0.2, 0.62], intensity: 3, distance: 10, priority: 4, kind: 'neon' });
+    const px = doorE ? r.x0 + 0.35 : r.x1 - 0.35;
+    const z0 = r.z1 - 4.6;
+    const z1 = r.z1 - 1.0;
+    mb.beam([px, R.height, z0 + 0.3], [px, y + 2.8, z0 + 0.3], 0.1, 0.1, MAT.RUST);
+    mb.beam([px, R.height, z1 - 0.3], [px, y + 2.8, z1 - 0.3], 0.1, 0.1, MAT.RUST);
+    mb.box(px - 0.1, y + 1.2, z0, px + 0.1, y + 2.6, z1, MAT.METAL);
+    const fx = doorE ? px - 0.112 : px + 0.1;
+    mb.box(fx, y + 1.3, z0 + 0.15, fx + 0.012, y + 2.5, z0 + 2.0, MAT.EMISSIVE_MAGENTA, { skip: [doorE ? 'px' : 'nx'] });
+    mb.box(doorE ? px + 0.1 : px - 0.112, y + 1.3, z0 + 0.15, (doorE ? px + 0.1 : px - 0.112) + 0.012, y + 2.5, z0 + 2.0, MAT.EMISSIVE_MAGENTA, { skip: [doorE ? 'nx' : 'px'] });
+    lights.push({ pos: { x: px + (doorE ? 0.8 : -0.8), y: y + 1.9, z: z0 + 1.1 }, color: [1.0, 0.2, 0.62], intensity: 3, distance: 10, priority: 4, kind: 'neon' });
   }
 
   // Lights deep in the bridge gap (work lamp at the bottom, a bare bulb half way up) so the drop reads.
@@ -856,5 +862,30 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     }
   }
 
-  return { lights, water };
+  // Hero light for the collapse: a work floodlight on the stair tower above the catwalk end, raking the
+  // cross-section across the courtyard.
+  const heroLights: HeroLight[] = [];
+  {
+    const cw = circ.walkways.find((w) => w.kind === 'catwalk')!;
+    const doorE = core.doorFace === 'E';
+    const fx = doorE ? cw.rect.x1 - 0.2 : cw.rect.x0 + 0.2;
+    const fz = cw.rect.z1 - 0.3;
+    const fy = cw.y + 3.2;
+    mb.beam([doorE ? cw.rect.x0 : cw.rect.x1, fy, fz], [fx, fy, fz], 0.06, 0.06, MAT.METAL);
+    mb.box(fx - 0.18, fy - 0.3, fz - 0.18, fx + 0.18, fy, fz + 0.18, MAT.METAL);
+    mb.box(fx - 0.14, fy - 0.31, fz - 0.14, fx + 0.14, fy - 0.3, fz + 0.14, MAT.EMISSIVE_WARM, { skip: ['py'] });
+    const faceX = C.collapse!.face === 'W' ? C.rect.x0 + 2 : C.rect.x1 - 2;
+    heroLights.push({
+      name: 'collapse',
+      pos: { x: fx, y: fy - 0.4, z: fz },
+      target: { x: faceX, y: cw.y - 2, z: (C.rect.z0 + C.rect.z1) / 2 },
+      color: [1.0, 0.78, 0.55],
+      intensity: 120,
+      distance: 40,
+      angle: 0.55,
+      penumbra: 0.6,
+    });
+  }
+
+  return { lights, heroLights, water };
 }

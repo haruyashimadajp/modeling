@@ -8,7 +8,6 @@ const yawTo = (dx: number, dz: number) => Math.atan2(-dx, -dz);
 
 export function generateViewpoints(layout: Layout, circ: Circulation): Viewpoint[] {
   const S = layout.towers[layout.stairId];
-  const R = layout.towers[layout.rooftopId];
   const C = layout.towers[layout.collapseId];
   const court = layout.courtyard;
   const m = layout.market;
@@ -46,13 +45,12 @@ export function generateViewpoints(layout: Layout, circ: Circulation): Viewpoint
   {
     const pool = court.pool;
     const mcx = (m.x0 + m.x1) / 2;
-    const stepY = court.floorY + 0.45;
     // Look diagonally across the water toward the stair tower's lit windows and the far corner.
     const tx = sgn > 0 ? pool.x0 + (pool.x1 - pool.x0) * 0.3 : pool.x1 - (pool.x1 - pool.x0) * 0.3;
     const tz = pool.z0;
     const px = mcx;
     const pz = pool.z1 - 1.05;
-    vps.push({ name: 'courtyard', pos: { x: px, y: stepY + 1.25, z: pz }, yaw: yawTo(tx - px, tz - pz), pitch: 0.2, fov: 76 });
+    vps.push({ name: 'courtyard', pos: { x: px, y: court.waterY + 0.75, z: pz }, yaw: yawTo(tx - px, tz - pz), pitch: 0.04, fov: 78 });
   }
   // collapse: end of the catwalk, looking across the courtyard at the cross-section.
   {
@@ -69,8 +67,12 @@ export function generateViewpoints(layout: Layout, circ: Circulation): Viewpoint
   // bridge: mid-span, looking along the gap toward the courtyard side and down into it.
   {
     // Stand at the stair-tower end, look along the deck and down into the gap toward the courtyard side.
+    // Lean on the courtyard-side rail mid-span; look down the gap toward the courtyard end.
     const p = mark('bridge');
-    vps.push({ name: 'bridge', pos: { x: p.x - sgn * 0.35, y: p.y + EYE, z: S.rect.z0 - 0.5 }, yaw: yawTo(sgn * 0.75, -1), pitch: -0.42, fov: 78 });
+    const bw = circ.walkways.find((w) => w.kind === 'bridge' && w.route)!;
+    const ex = sgn > 0 ? bw.rect.x1 - 0.3 : bw.rect.x0 + 0.3;
+    const gz = (bw.rect.z0 + S.rect.z0) / 2 + 0.6;
+    vps.push({ name: 'bridge', pos: { x: ex, y: p.y + EYE, z: gz }, yaw: yawTo(sgn, 0.25), pitch: -0.78, fov: 80 });
   }
   return vps;
 }

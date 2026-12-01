@@ -21,9 +21,10 @@ export async function createRenderer(params: AppParams, preset: Preset, containe
     powerPreference: 'high-performance',
     // Stats overlay only for now; Phase 8 dynamic resolution will also enable it.
     trackTimestamp: params.debug,
-    // Reversed-Z: near 0.05 / far 2000 m with posters and decals needs the precision.
-    // WebGL2 fallback needs EXT_clip_control for it; keep it off there.
-    reversedDepthBuffer: !params.webgl,
+    // Reversed-Z is OFF: r187's ReflectorNode builds an oblique near-plane projection that assumes standard
+    // depth, so with reversed depth the flood-water reflection renders empty. Revisit when SSR/reflection is
+    // reworked (Phase 2/4) - either patch the oblique clip for reversed Z or move the mirror to a custom pass.
+    reversedDepthBuffer: false,
     alpha: false,
   });
   await renderer.init();

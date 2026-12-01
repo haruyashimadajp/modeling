@@ -17,6 +17,8 @@ import { LightPool } from './lighting/lightPool';
 import { CollisionWorld } from './player/collision';
 import { PlayerController } from './player/controller';
 import { Input } from './player/input';
+import { createDebugPanel } from './ui/debugPanel';
+import type { PostPipeline } from './post/pipeline';
 
 interface Content {
   lightCount: number;
@@ -25,10 +27,11 @@ interface Content {
 
 async function buildCity(
   params: ReturnType<typeof readParams>,
-  preset: (typeof PRESETS)[keyof typeof PRESETS],
+  preset: import('./core/presets').Preset,
   scene: THREE.Scene,
   camera: THREE.PerspectiveCamera,
   canvas: HTMLCanvasElement,
+  post: () => PostPipeline,
 ): Promise<Content & { city: CityData }> {
   const t0 = performance.now();
   const city = await generateInWorker({ seed: params.seed, backdropDensity: preset.backdropDensity, ao: true }, (f, label) =>
@@ -40,10 +43,21 @@ async function buildCity(
   const cs = buildCityScene(city, preset.planarReflection);
   scene.add(cs.group);
   scene.add(createSky());
-  scene.fog = new THREE.FogExp2(FOG, 0.0045);
+  const fog = new THREE.FogExp2(FOG, 0.0045);
+  scene.fog = fog;
   // Ambient: low overcast lit by city glow above (dim mauve-blue), blue-black bounce from below.
   scene.add(new THREE.HemisphereLight(new THREE.Color(0.09, 0.085, 0.14), new THREE.Color(0.01, 0.014, 0.03), 1.5));
   const pool = new LightPool(city.lights, preset.maxLights, scene, 1);
+  for (const h of city.heroLights) {
+    const sp = new THREE.SpotLight(new THREE.Color(...h.color), h.intensity, h.distance, h.angle, h.penumbra, 2);
+    sp.position.set(h.pos.x, h.pos.y, h.pos.z);
+    sp.target.position.set(h.target.x, h.target.y, h.target.z);
+    sp.castShadow = preset.shadowMapSize > 0;
+    sp.shadow.mapSize.set(preset.shadowMapSize, preset.shadowMapSize);
+    sp.shadow.bias = -0.0004;
+    sp.shadow.normalBias = 0.02;
+    scene.add(sp, sp.target);
+  }
 
   const world = new CollisionWorld(city.collider);
   const player = new PlayerController(world);
@@ -75,6 +89,17 @@ async function buildCity(
       if (code === 'KeyF') player.fly = !player.fly;
       if (code === 'KeyH') player.headBob = !player.headBob;
     };
+  }
+  if (params.debug && !params.shot) {
+    createDebugPanel({
+      seed: params.seed,
+      exposure: preset.exposure,
+      fog: fog.density,
+      goTo: (v) => goTo(vpByName.get(v)!),
+      setExposure: (v) => post().setExposure(v),
+      setFog: (v) => (fog.density = v),
+      player,
+    });
   }
   const sens = 0.0022;
   return {
@@ -117,7 +142,13 @@ window.addEventListener('unhandledrejection', (e) => reportError(`unhandled reje
 
 async function main(): Promise<void> {
   const params = readParams();
-  const preset = PRESETS[params.preset];
+  const base = PRESETS[params.preset];
+  const preset = {
+    ...base,
+    taa: params.overrides.taa ?? base.taa,
+    bloom: params.overrides.bloom ?? base.bloom,
+    planarReflection: params.overrides.refl ?? base.planarReflection,
+  };
   if (params.shot) document.body.classList.add('shot');
   if (params.debug) document.body.classList.add('debug');
   window.__shot = { ready: false };
@@ -134,17 +165,20 @@ async function main(): Promise<void> {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 2000);
   let content: Content;
+  // eslint-disable-next-line prefer-const
+  let post: PostPipeline;
   let info: Record<string, unknown> = {};
   if (params.scene === 'test') {
     const t = buildTestScene(scene, camera);
     content = { lightCount: t.lightCount, update: (time) => t.update(time) };
   } else {
-    const c = await buildCity(params, preset, scene, camera, renderer.domElement);
+    const c = await buildCity(params, preset, scene, camera, renderer.domElement, () => post);
     content = c;
     info = { seed: c.city.seed, hash: c.city.hash, view: params.view ?? 'entry', ...c.city.stats };
   }
 
-  const post = createPostPipeline(renderer, scene, camera, postOptionsFromPreset(preset, TONE_MAPPINGS[params.tm]));
+  // eslint-disable-next-line prefer-const
+  post = createPostPipeline(renderer, scene, camera, postOptionsFromPreset(preset, TONE_MAPPINGS[params.tm]));
   const stats = params.debug ? new StatsOverlay(renderer, backend, preset.name) : null;
 
   const onResize = () => {

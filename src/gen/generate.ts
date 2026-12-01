@@ -51,7 +51,7 @@ export function generateCity(opts: GenOptions, progress: Progress = () => undefi
   progress(0.14, 'blockout geometry');
   const mb = new MeshBuilder(makeAliveAt(layout));
   const cb = new ColliderBuilder();
-  const { lights, water } = buildBlockout(layout, circulation, mb, cb);
+  const { lights, heroLights, water } = buildBlockout(layout, circulation, mb, cb);
   const chunks = mb.finish();
   const collider = cb.finish();
   lap('geometry');
@@ -76,7 +76,7 @@ export function generateCity(opts: GenOptions, progress: Progress = () => undefi
   }
   h = fnv(h, new Uint8Array(collider.buffer));
   h = fnv(h, new Uint8Array(backdrop.boxes.buffer));
-  h = fnv(h, new TextEncoder().encode(JSON.stringify({ layout, circulation, viewpoints, lights })));
+  h = fnv(h, new TextEncoder().encode(JSON.stringify({ layout, circulation, viewpoints, lights, heroLights })));
 
   let verts = 0;
   let tris = 0;
@@ -94,6 +94,7 @@ export function generateCity(opts: GenOptions, progress: Progress = () => undefi
     water: new Float32Array(water),
     collider,
     lights: lights as Light[],
+    heroLights,
     backdrop,
     stats: {
       towers: layout.towers.filter((t) => t.role !== 'annex').length,

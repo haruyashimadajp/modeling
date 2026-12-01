@@ -161,6 +161,18 @@ export interface Light {
   kind: 'sodium' | 'neon' | 'fluoro' | 'lantern' | 'tungsten';
 }
 
+/** Shadow-casting spot light that frames a landmark (PLAN §5.5: a hero light per landmark). */
+export interface HeroLight {
+  name: string;
+  pos: Vec3;
+  target: Vec3;
+  color: [number, number, number];
+  intensity: number;
+  distance: number;
+  angle: number;
+  penumbra: number;
+}
+
 /** One chunk of merged static geometry. */
 export interface ChunkData {
   key: string;
@@ -191,6 +203,7 @@ export interface CityData {
   /** Triangle soup for collision (9 floats per triangle). */
   collider: Float32Array;
   lights: Light[];
+  heroLights: HeroLight[];
   backdrop: BackdropData;
   stats: Record<string, number>;
   /** FNV hash over all geometry and layout, for determinism checks. */

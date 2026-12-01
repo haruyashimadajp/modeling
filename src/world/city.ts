@@ -46,7 +46,7 @@ export function buildCityScene(city: CityData, reflectionScale: number): CitySce
       const v = normalize(cameraPosition.sub(positionWorld));
       const fres = pow(float(1).sub(dot(v, vec3(0, 1, 0)).clamp(0, 1)), 4);
       // Dirty flood water: dark, slightly murky reflection; ripples come with the rain (Phase 5).
-      waterMat.emissiveNode = refl.rgb.mul(mix(float(0.32), float(0.9), fres)).mul(vec3(0.92, 0.96, 1.0));
+      waterMat.emissiveNode = refl.rgb.mul(mix(float(0.55), float(1.0), fres)).mul(vec3(0.9, 0.95, 1.0));
     }
     const w = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0), waterMat);
     w.rotation.x = -Math.PI / 2;

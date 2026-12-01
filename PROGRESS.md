@@ -62,6 +62,50 @@ Commit hygiene: 0ff9977 accidentally included early Phase 1 `src/gen/*` files.
 
 - "A test scene screenshot is produced from the container": done (WebGPU backend and WebGL2 fallback both render).
 
+## Phase 1: Blockout and walking
+
+Status: see Acceptance below.
+
+### What was built
+
+- `src/gen/` (pure, deterministic, worker + Node):
+  - `rng.ts`: sfc32 with per-stage sub-streams (`Rng.forStage(seed, 'layout')`) so stages don't shift each other;
+    stateless `hash3f` for per-element variation. No `Math.random()` anywhere in `src/gen/`.
+  - `layout.ts` (stage 1): seeded template guarantees the landmarks. Open spine street -> alley (optional dogleg)
+    -> market -> sunken courtyard; stair tower on one side of the courtyard, collapsed tower opposite, rooftop
+    tower behind the stair tower across a 3.6-4.8 m gap; fillers packed by a maximal-empty-rectangle search on a
+    0.6 m grid, then a growth pass that expands lots until each side hits a 1.2-3 m target gap. Mirrored in x for
+    half the seeds. 9 towers (3 role + tall + fillers) plus low/mid-rise annexes.
+  - `massing.ts` (stage 2): heights (tall tower 78-90 m), setbacks (tiers; the stair tower never sets back on its
+    core faces), collapse profile (per-floor slab loss deepening upward, top floors gone).
+  - `zones.ts`: alive(y, tower) gradient: height falloff, tower deadness, roof proximity.
+  - `circulation.ts` (stage 3): switchback stair core (9 risers x 0.167 m, 0.3 m treads, 1.2 m lanes) from ground
+    to roof, catwalk on the courtyard face (collapse viewpoint), bridge from the core to the rooftop tower's roof,
+    decorative bridges between facing towers at several heights, and the route (feet positions) entry -> market ->
+    courtyard -> stair core -> catwalk detour -> bridge -> rooftop.
+  - `blockout.ts`: grey-box geometry for everything above: tower shells with slab bands and parapets, the stair
+    core (walls with door/window openings, landings, steps + soffits, well railings, green fluorescent tubes),
+    the collapse cross-section (ragged slabs, columns with rebar, partitions, hanging slab tips, rubble cone into
+    the pool, loose cables), the flooded courtyard (pool, steps), market stalls with tarps and lanterns, walkways
+    (decks, posts, rails, stringers/brackets), roof huts / tanks (some collapsed) / antenna forests / plant boxes,
+    sign blanks on faces fronting open space, sodium street lamps, gap and squatter lights, a hero spot for the
+    collapse.
+  - `builder.ts`: merged geometry in 8 m chunks with packed per-vertex `surf` = [matId, ao, alive, variation]
+    (unorm8x4); collider triangle soup builder.
+  - `ao.ts`: per-vertex AO baked against the collider BVH (12 rays, 6 m, cached per position/normal).
+  - `colliders.ts` (stage 9): static walkability check of the route (ground within step height, body clearance).
+  - `landmarks.ts`: the seven canonical viewpoints derived from the layout.
+  - `backdrop.ts`: near row across the street + three rings of distant blocks.
+  - `generate.ts` / `worker.ts` / `client.ts`: pipeline with progress, FNV determinism hash, worker transfer.
+- `src/player/`: `collision.ts` (capsule push-out + ground rays on three-mesh-bvh), `controller.ts` (eye 1.65 m,
+  step-up 0.35 m, run, jump, head bob, fly), `input.ts` (pointer lock, WASD/Shift/Space, 1-7 landmarks, F, H).
+- `src/world/`: `city.ts` (chunk meshes, flood water with planar reflection), `backdrop.ts` (instanced boxes with
+  procedural lit-window pattern). `src/lighting/`: `sky.ts` (city-glow dome), `lightPool.ts` (fixed pool of point
+  lights reassigned to the most relevant generated lights). `src/materials/blockout.ts`: single node material
+  driven by the `surf` attribute (seed of the Phase 2 uber material). `src/ui/debugPanel.ts` (Tweakpane).
+- Tools: `npm run test:gen` (determinism, landmarks, tower count, static + dynamic walk with the real controller),
+  `tools/plan.ts` + `tools/svg2png.mjs` (top-down plan), `tools/contact.mjs` (contact sheet).
+
 ## Decisions
 
 - Headless path is real WebGPU (SwiftShader Vulkan) rather than the WebGL2 fallback, so compute and storage
@@ -78,6 +122,14 @@ Commit hygiene: 0ff9977 accidentally included early Phase 1 `src/gen/*` files.
 - Shots default to 64 frames (TRAA Halton cycle converged; 24 frames left stair-stepping on edges).
 
 ## Deviations
+
+- Added `src/world/` (scene assembly: chunk meshes, water, backdrop) which PLAN §7 does not list; `core/` is kept
+  to renderer/loop/presets/params/stats as specified.
+- Reversed-Z depth is off (it was turned on after Phase 0 review round 1): r187's ReflectorNode computes an
+  oblique near plane for standard depth only, so the flood-water reflection rendered empty with reversed Z.
+- Phase 1 includes things PLAN schedules later, as blockout placeholders: emissive sign blanks (Phase 4 replaces
+  them with SDF neon signs), a planar reflection on the flood water (Phase 2/4 add ripples + SSR elsewhere), a
+  point-light pool (Phase 4 clustered lighting replaces it), one hero spot light.
 
 - `tools/shoot.mjs` writes PNGs to `tmp/shots/` (gitignored) and only writes `docs/shots/phase-N/*.jpg` when
   `--phase=N` is passed (PLAN §8 implies it writes to docs directly). Reason: keep review iterations out of git.
