@@ -3,7 +3,10 @@
 export const FLOOR_H = 3; // m
 export const BAY = 1.2; // m, facade bay grid
 export const HALF = 24; // footprint half size (48 m x 48 m)
-export const CHUNK = 8; // m, spatial chunk size
+// Spatial chunks: 12 m in plan, 24 m tall (PLAN says ~8 m cubes; coarser cells keep draw calls ~60-100 instead of
+// ~400 on tile GPUs. Phase 8 culling can split further or move to BatchedMesh).
+export const CHUNK = 12;
+export const CHUNK_Y = 24;
 export const EYE = 1.65;
 
 /** Material IDs. Phase 1 maps these to flat greys; Phase 2 indexes baked texture arrays with them. */
@@ -58,8 +61,20 @@ export interface CollapseInfo {
   intactFloors: number;
 }
 
+/** A projecting volume on a face fronting open space (massing-level, PLAN §3.1 density). */
+export interface Cantilever {
+  face: Dir;
+  /** Range along the face (x for N/S faces, z for E/W faces). */
+  a0: number;
+  a1: number;
+  y0: number;
+  y1: number;
+  depth: number;
+}
+
 export interface Tower {
   id: number;
+  cantilevers: Cantilever[];
   role: TowerRole;
   rect: Rect;
   floors: number;
@@ -135,7 +150,10 @@ export interface Walkway {
 
 export interface Viewpoint {
   name: string;
+  /** Exact camera (eye) position used by shot mode. */
   pos: Vec3;
+  /** Feet position for walk mode (?view= / landmark keys); always on walkable ground. */
+  stand: Vec3;
   /** Yaw (radians, 0 = looking -z / north, positive = turning left/west) and pitch (radians). */
   yaw: number;
   pitch: number;
@@ -208,6 +226,8 @@ export interface CityData {
   stats: Record<string, number>;
   /** FNV hash over all geometry and layout, for determinism checks. */
   hash: string;
+  /** Hash of the baked AO channel (informational; may differ by build/engine). */
+  aoHash: string;
   /** Static walkability problems along the route (empty = walkable). */
   routeIssues: { segment: number; at: Vec3; problem: string }[];
 }

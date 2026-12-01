@@ -72,8 +72,9 @@ export function createBlockoutMaterial(): THREE.MeshStandardNodeMaterial {
   );
   const isTarp = id.equal(int(MAT.TARP));
   let base: any = select(isTarp, tarp, A.element(id));
-  // Per-quad value variation, dead zones greyer/greener, inhabited zones warmer.
-  base = base.mul(float(0.82).add(variation.mul(0.36)));
+  // Subtle per-quad value variation (+-4%: more reads as a checkerboard), dead zones greyer/greener,
+  // inhabited zones warmer.
+  base = base.mul(float(0.96).add(variation.mul(0.08)));
   base = base.mul(mix(vec3(0.82, 0.9, 0.84), vec3(1.04, 1.0, 0.95), alive));
   // Baked large-scale AO also darkens direct light a little (it only affects indirect light otherwise).
   const aoDirect = mix(float(1), ao, 0.55);

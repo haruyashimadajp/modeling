@@ -10,7 +10,7 @@
 import * as THREE from 'three/webgpu';
 import {
   mrt, output, pass, velocity, renderOutput, screenCoordinate, frameId, hash, vec3, vec4, float, uniform,
-  Fn, min, max, mix, select, smoothstep, luminance,
+  Fn, min, max, mix, select, smoothstep, luminance, uint,
 } from 'three/tsl';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
@@ -167,8 +167,9 @@ export function createPostPipeline(
     ldr = vec4(ldr.rgb.add(LIFT.mul(float(1).sub(ldr.rgb))), ldr.a);
     if (o.dither) {
       // Triangular-PDF dither, +-1 LSB, decorrelated per frame.
-      const seed = screenCoordinate.x.add(screenCoordinate.y.mul(4099.0)).add(float(frameId).mul(7919.0).mod(65536.0));
-      const n = hash(seed).add(hash(seed.add(1234567.0))).sub(1.0);
+      // Integer seed math (a float frame counter loses precision after a few thousand frames).
+      const seed = uint(screenCoordinate.x).add(uint(screenCoordinate.y).mul(uint(4099))).add(frameId.mul(uint(7919)));
+      const n = hash(seed).add(hash(seed.add(uint(1234567)))).sub(1.0);
       ldr = vec4(ldr.rgb.add(vec3(n.div(255.0))), ldr.a);
     }
     pipeline.outputNode = ldr;

@@ -19,11 +19,12 @@ export function generateBackdrop(layout: Layout, density: number): BackdropData 
   // Ring blocks around the other three sides, beyond a 6-9 m street.
   const ring = (inner: number, outer: number, count: number, hMin: number, hMax: number) => {
     let placed = 0;
-    for (let guard = 0; guard < count * 6 && placed < count; guard++) {
-      const a = rng.range(0, Math.PI * 2);
-      const r = rng.range(inner, outer);
-      const x = Math.cos(a) * r;
-      const z = Math.sin(a) * r;
+    for (let guard = 0; guard < count * 12 && placed < count; guard++) {
+      // Rejection-sample the annulus without trig (Math.sin/cos rounding may differ between JS engines).
+      const x = rng.range(-outer, outer);
+      const z = rng.range(-outer, outer);
+      const r = Math.sqrt(x * x + z * z);
+      if (r < inner || r > outer) continue;
       if (Math.abs(x) < HALF + 9 && Math.abs(z) < HALF + 9) continue;
       if (z > st.z0 - 2 && z < st.z1 + 18 && Math.abs(x) < 95) continue; // street + near row
       const w = rng.range(8, 22);

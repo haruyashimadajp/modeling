@@ -102,6 +102,16 @@ async function analyse(browser, png, maxBytes) {
   }
 }
 
+// The browser worker must produce the same city as Node (structural hash; AO is excluded from it).
+const DENSITY = { low: 0.5, medium: 1, high: 1.5 };
+let expectedHash = null;
+if (args.scene !== 'test' && !args.nohash) {
+  const { spawnSync } = await import('node:child_process');
+  const r = spawnSync('npx', ['tsx', 'tools/gen-hash.ts', String(seed), String(DENSITY[preset] ?? 1)], { cwd: root, encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1' } });
+  expectedHash = (r.stdout || '').trim().split('\n').pop() || null;
+  console.log(`node hash for seed ${seed} (${preset}): ${expectedHash}`);
+}
+
 let server = null;
 let browser = null;
 let failures = 0;
@@ -154,6 +164,9 @@ try {
       const secs = ((Date.now() - t0) / 1000).toFixed(1);
       if (!state.ready || state.error || errors.length) {
         throw new Error(`${state.error ?? 'console errors'} (${secs}s)\n  ${errors.slice(0, 6).join('\n  ')}`);
+      }
+      if (expectedHash && state.info?.hash && state.info.hash !== expectedHash) {
+        throw new Error(`determinism: browser hash ${state.info.hash} != node hash ${expectedHash}`);
       }
       const png = resolve(pngDir, `${tag}.png`);
       const buf = await page.screenshot({ path: png, type: 'png' });

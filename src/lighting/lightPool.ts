@@ -1,14 +1,23 @@
 // Phase 1 light budget: a fixed pool of point lights (count = preset.maxLights, so shaders never recompile)
-// re-assigned to the most relevant generated lights around the camera. Phase 4 replaces this with
+// assigned to the most relevant generated lights around the camera. Slots are stable (a light that stays
+// selected keeps its slot) and swaps fade over ~0.3 s instead of popping. Phase 4 replaces this with
 // clustered lighting for hundreds of lights.
 
 import * as THREE from 'three/webgpu';
 import type { Light } from '../gen/types';
 
+const FADE = 0.3; // s
+
 export class LightPool {
   readonly lights: THREE.PointLight[] = [];
   private last = new THREE.Vector3(1e9, 0, 0);
-  private order: number[] = [];
+  private order: Int32Array;
+  private scores: Float32Array;
+  /** Source light index currently shown by each slot (-1 = none) and the one it should switch to. */
+  private cur: Int32Array;
+  private want: Int32Array;
+  private level: Float32Array;
+  private first = true;
 
   constructor(private all: Light[], size: number, scene: THREE.Scene, private scale = 1) {
     const n = Math.min(size, all.length);
@@ -18,27 +27,71 @@ export class LightPool {
       scene.add(l);
       this.lights.push(l);
     }
-    this.order = all.map((_, i) => i);
+    this.order = new Int32Array(all.length).map((_, i) => i);
+    this.scores = new Float32Array(all.length);
+    this.cur = new Int32Array(n).fill(-1);
+    this.want = new Int32Array(n).fill(-1);
+    this.level = new Float32Array(n);
   }
 
-  update(cam: THREE.Vector3, force = false): void {
-    if (!force && cam.distanceToSquared(this.last) < 4) return;
+  update(cam: THREE.Vector3, dt: number): void {
+    if (this.first || cam.distanceToSquared(this.last) > 4) this.select(cam);
+    const immediate = this.first || dt <= 0;
+    this.first = false;
+    const step = immediate ? 1 : dt / FADE;
+    for (let i = 0; i < this.lights.length; i++) {
+      if (this.cur[i] !== this.want[i]) {
+        // Fade out, switch, fade in.
+        this.level[i] = immediate ? 0 : Math.max(0, this.level[i] - step);
+        if (this.level[i] <= 0) {
+          this.cur[i] = this.want[i];
+          this.apply(i);
+        }
+      } else if (this.level[i] < 1) this.level[i] = Math.min(1, this.level[i] + step);
+      const src = this.cur[i] >= 0 ? this.all[this.cur[i]] : null;
+      this.lights[i].intensity = src ? src.intensity * this.scale * this.level[i] : 0;
+    }
+  }
+
+  private apply(i: number): void {
+    const k = this.cur[i];
+    if (k < 0) return;
+    const src = this.all[k];
+    const l = this.lights[i];
+    l.position.set(src.pos.x, src.pos.y, src.pos.z);
+    l.color.setRGB(src.color[0], src.color[1], src.color[2]);
+    l.distance = src.distance;
+  }
+
+  private select(cam: THREE.Vector3): void {
     this.last.copy(cam);
-    const score = (l: Light) => {
+    const all = this.all;
+    for (let i = 0; i < all.length; i++) {
+      const l = all[i];
       const dx = l.pos.x - cam.x;
       const dy = (l.pos.y - cam.y) * 1.5;
       const dz = l.pos.z - cam.z;
-      const d2 = dx * dx + dy * dy + dz * dz;
-      return (l.priority * l.intensity * l.distance * l.distance) / (1 + d2);
-    };
-    this.order.sort((a, b) => score(this.all[b]) - score(this.all[a]));
-    for (let i = 0; i < this.lights.length; i++) {
-      const src = this.all[this.order[i]];
-      const l = this.lights[i];
-      l.position.set(src.pos.x, src.pos.y, src.pos.z);
-      l.color.setRGB(src.color[0], src.color[1], src.color[2]);
-      l.intensity = src.intensity * this.scale;
-      l.distance = src.distance;
+      this.scores[i] = (l.priority * l.intensity * l.distance * l.distance) / (1 + dx * dx + dy * dy + dz * dz);
+    }
+    const sc = this.scores;
+    this.order.sort((a, b) => sc[b] - sc[a]);
+    const n = this.lights.length;
+    // Keep slots whose light is still selected; give the freed slots to the newcomers.
+    const chosen = new Set<number>();
+    for (let i = 0; i < n; i++) chosen.add(this.order[i]);
+    const kept = new Set<number>();
+    for (let i = 0; i < n; i++) {
+      const w = this.want[i];
+      if (w >= 0 && chosen.has(w)) kept.add(w);
+      else this.want[i] = -1;
+    }
+    let slot = 0;
+    for (let j = 0; j < n; j++) {
+      const k = this.order[j];
+      if (kept.has(k)) continue;
+      while (slot < n && this.want[slot] >= 0) slot++;
+      if (slot >= n) break;
+      this.want[slot] = k;
     }
   }
 }

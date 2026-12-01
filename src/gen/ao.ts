@@ -1,5 +1,7 @@
 // Per-vertex ambient occlusion baked against the collision mesh (three-mesh-bvh), in the worker.
-// Large-scale occlusion only (alleys, gaps, under walkways); GTAO adds the small scale later.
+// One set of rays gives two terms: short-range AO (hits within 6 m) and long-range sky visibility
+// (upward rays that escape 30 m). The stored value is AO x mix(0.22, 1, sky), so alley floors and the
+// courtyard bottom go blue-black under the ambient while open roofs stay lit. GTAO adds small scale later.
 
 import { BufferAttribute, BufferGeometry, Ray, Vector3, DoubleSide } from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
@@ -8,6 +10,7 @@ import { hash3f } from './rng';
 
 const DIRS = 12;
 const MAX_D = 6;
+const SKY_D = 30;
 
 export function buildColliderBVH(collider: Float32Array): MeshBVH {
   const geo = new BufferGeometry();
@@ -54,15 +57,23 @@ export function bakeAO(chunks: ChunkData[], bvh: MeshBVH, onProgress?: (f: numbe
         const sr = Math.sin(rot);
         o.set(px + nx * 0.03, py + ny * 0.03, pz + nz * 0.03);
         let occ = 0;
+        let skyW = 0;
+        let skyOpen = 0;
         for (const [bx0, by0, bz] of base) {
           const bx = bx0 * cr - by0 * sr;
           const by = bx0 * sr + by0 * cr;
           d.set(t1[0] * bx + t2[0] * by + nx * bz, t1[1] * bx + t2[1] * by + ny * bz, t1[2] * bx + t2[2] * by + nz * bz);
           ray.set(o, d);
-          const hit = bvh.raycastFirst(ray, DoubleSide, 0, MAX_D);
-          if (hit) occ += 1 - hit.distance / MAX_D;
+          const up = d.y > 0.15;
+          const hit = bvh.raycastFirst(ray, DoubleSide, 0, up ? SKY_D : MAX_D);
+          if (hit && hit.distance < MAX_D) occ += 1 - hit.distance / MAX_D;
+          if (up) {
+            skyW += d.y;
+            if (!hit) skyOpen += d.y;
+          }
         }
-        ao = Math.max(0, 1 - (occ / DIRS) * 1.35);
+        const sky = skyW > 0 ? skyOpen / skyW : 0.3;
+        ao = Math.max(0, 1 - (occ / DIRS) * 1.35) * (0.22 + 0.78 * sky);
         cache.set(key, ao);
       }
       c.surf[i * 4 + 1] = Math.round(ao * 255);

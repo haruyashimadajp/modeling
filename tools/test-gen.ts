@@ -52,7 +52,74 @@ function walk(city: CityData): { ok: boolean; msg: string; seconds: number } {
   return { ok: onRoof, seconds: t, msg: onRoof ? `reached rooftop (y ${p.pos.y.toFixed(2)})` : `ended off the rooftop at ${p.pos.toArray().map((v) => v.toFixed(2))}` };
 }
 
+/** From every elevated route point, run+jump in 16 directions for 3 s: must never drop more than a storey. */
+function jumpFuzz(city: CityData): string | null {
+  const world = new CollisionWorld(city.collider);
+  const m = city.circulation.routeMarks;
+  const starts = [m.collapse, m.bridge, m.rooftop, m.bridge + 1].map((i) => city.circulation.route[i]);
+  for (const st of starts) {
+    for (let k = 0; k < 16; k++) {
+      const p = new PlayerController(world);
+      p.headBob = false;
+      p.teleport(st.x, st.y, st.z);
+      p.yaw = (k / 16) * Math.PI * 2;
+      for (let t = 0; t < 90; t++) p.update(1 / 30, { forward: 1, right: 0, run: true, jump: true });
+      if (p.pos.y < st.y - 3.1) return `fell from (${st.x.toFixed(1)}, ${st.y}, ${st.z.toFixed(1)}) heading ${k}/16 to y ${p.pos.y.toFixed(1)}`;
+    }
+  }
+  return null;
+}
+
+/** Walk-mode teleport to every viewpoint must land on ground near the stand height and stay there. */
+function teleports(city: CityData): string | null {
+  const world = new CollisionWorld(city.collider);
+  for (const v of city.viewpoints) {
+    const p = new PlayerController(world);
+    p.teleport(v.stand.x, v.stand.y, v.stand.z);
+    for (let t = 0; t < 60; t++) p.update(1 / 30, { forward: 0, right: 0, run: false, jump: false });
+    if (Math.abs(p.pos.y - v.stand.y) > 0.4 || !p.grounded) return `${v.name}: stand y ${v.stand.y.toFixed(2)} -> ${p.pos.y.toFixed(2)} grounded ${p.grounded}`;
+  }
+  return null;
+}
+
+/** Lit sources inside each viewpoint frustum (16:9, within 60 m; no occlusion test). */
+function emissivesInView(city: CityData): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const v of city.viewpoints) {
+    const fy = Math.tan((v.fov * Math.PI) / 360);
+    const fx = fy * (16 / 9);
+    const cy = Math.cos(v.yaw), sy = Math.sin(v.yaw), cp = Math.cos(v.pitch), sp = Math.sin(v.pitch);
+    let n = 0;
+    for (const l of city.lights) {
+      const dx = l.pos.x - v.pos.x, dy = l.pos.y - v.pos.y, dz = l.pos.z - v.pos.z;
+      if (dx * dx + dy * dy + dz * dz > 60 * 60) continue;
+      // camera space: rotate by -yaw around y, then -pitch around x (camera looks -z)
+      const x1 = cy * dx - sy * dz;
+      const z1 = sy * dx + cy * dz;
+      const y2 = cp * dy + sp * z1;
+      const z2 = -sp * dy + cp * z1;
+      if (z2 >= -0.1) continue;
+      if (Math.abs(x1 / -z2) < fx && Math.abs(y2 / -z2) < fy) n++;
+    }
+    out[v.name] = n;
+  }
+  return out;
+}
+
+const MIN_EMISSIVE: Record<string, number> = { entry: 8, market: 6, courtyard: 8, collapse: 3, bridge: 1, stairwell: 1, rooftop: 1 };
+
 let fail = 0;
+// One AO-on run: generation time budget (PLAN §5.1 target is < 15 s on an M1; this container is slower).
+{
+  const t0 = Date.now();
+  const c = generateCity({ seed: seeds[0], backdropDensity: 1, ao: true });
+  const ms = Date.now() - t0;
+  console.log(`AO-on generation seed ${seeds[0]}: ${ms} ms (ao ${c.stats.ms_ao} ms, ${c.stats.vertices} verts), aoHash ${c.aoHash}`);
+  if (ms > 15000) {
+    console.log('FAIL generation over 15 s');
+    fail++;
+  }
+}
 for (const seed of seeds) {
   const a = generateCity({ seed, backdropDensity: 1, ao: false });
   const b = generateCity({ seed, backdropDensity: 1, ao: false });
@@ -64,8 +131,14 @@ for (const seed of seeds) {
   if (a.routeIssues.length) problems.push(`static route issues: ${JSON.stringify(a.routeIssues.slice(0, 3))}`);
   const w = walk(a);
   if (!w.ok) problems.push(`walk: ${w.msg}`);
+  const jf = jumpFuzz(a);
+  if (jf) problems.push(`jump: ${jf}`);
+  const tp = teleports(a);
+  if (tp) problems.push(`teleport: ${tp}`);
+  const em = emissivesInView(a);
+  for (const [k, n] of Object.entries(em)) if (n < (MIN_EMISSIVE[k] ?? 0)) problems.push(`only ${n} lit sources in the ${k} view`);
   const tag = problems.length ? 'FAIL' : 'ok  ';
-  console.log(`${tag} seed ${seed}: hash ${a.hash}, towers ${a.stats.towers}+${a.stats.annexes}, tris ${a.stats.triangles}, chunks ${a.stats.chunks}, gen ${a.stats.ms_total} ms, walk ${w.seconds.toFixed(0)} s sim: ${w.msg}`);
+  console.log(`${tag} seed ${seed}: hash ${a.hash}, towers ${a.stats.towers}+${a.stats.annexes}, tris ${a.stats.triangles}, chunks ${a.stats.chunks}, gen ${a.stats.ms_total} ms, walk ${w.seconds.toFixed(0)} s sim: ${w.msg}; lit in view ${JSON.stringify(em)}`);
   for (const pr of problems) console.log('     ' + pr);
   if (problems.length) fail++;
 }

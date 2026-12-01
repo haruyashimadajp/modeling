@@ -67,11 +67,21 @@ export function generateCity(opts: GenOptions, progress: Progress = () => undefi
   progress(0.92, 'backdrop');
   const backdrop = generateBackdrop(layout, opts.backdropDensity);
 
-  // Determinism hash over geometry, colliders and layout.
+  // Determinism hash over geometry, colliders and layout. The baked AO channel is hashed separately
+  // (aoHash): ray/BVH edge cases differ by +-1 LSB between three-mesh-bvh's ESM build (browser worker) and its
+  // CJS build (Node), so AO is not part of the structural determinism contract.
   let h = 0x811c9dc5;
+  let hAo = 0x811c9dc5;
   for (const c of chunks) {
     h = fnv(h, new Uint8Array(c.position.buffer));
-    h = fnv(h, c.surf);
+    const noAo = c.surf.slice();
+    const ao = new Uint8Array(noAo.length / 4);
+    for (let i = 0; i < ao.length; i++) {
+      ao[i] = noAo[i * 4 + 1];
+      noAo[i * 4 + 1] = 0;
+    }
+    h = fnv(h, noAo);
+    hAo = fnv(hAo, ao);
     h = fnv(h, new Uint8Array(c.index.buffer));
   }
   h = fnv(h, new Uint8Array(collider.buffer));
@@ -110,6 +120,7 @@ export function generateCity(opts: GenOptions, progress: Progress = () => undefi
       ...timings,
     },
     hash: h.toString(16).padStart(8, '0'),
+    aoHash: hAo.toString(16).padStart(8, '0'),
     routeIssues: issues,
   } as CityData;
 }

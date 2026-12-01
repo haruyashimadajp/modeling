@@ -110,6 +110,7 @@ export function generateLayout(seed: number): Layout {
       floors,
       height: floors * FLOOR_H,
       tiers: [],
+      cantilevers: [],
       dead,
       parapet: role === 'annex' ? 0.9 : 1.1,
     };
@@ -117,13 +118,13 @@ export function generateLayout(seed: number): Layout {
     return t;
   };
 
-  const bridgeFloor = rng.int(10, 13);
+  const bridgeFloor = rng.int(13, 15);
   // Stair tower: west of the courtyard, north face flush with the courtyard's north edge.
   const sW = s(rng.range(10.8, 13.2));
   const S = add(
     'stair',
     { x0: Math.max(-HALF, cx0 - sW), z0: cz0, x1: cx0, z1: Math.min(cz0 + s(rng.range(12.6, 15.6)), HALF - 4) },
-    Math.min(26, bridgeFloor + rng.int(5, 10)),
+    Math.min(26, bridgeFloor + rng.int(4, 9)),
     0,
   );
   // Rooftop tower: north of the stair tower, across a gap the bridge spans; touches the north edge.

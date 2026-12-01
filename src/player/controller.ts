@@ -37,6 +37,9 @@ export class PlayerController {
   private bobPhase = 0;
   private eyeY = 0;
   private corr = new Vector3();
+  /** Last position where the player stood on ground (kill-plane respawn). */
+  readonly safe = new Vector3();
+  private static readonly PROBES: readonly [number, number][] = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]];
 
   constructor(private world: CollisionWorld | null) {}
 
@@ -48,14 +51,15 @@ export class PlayerController {
     this.settle();
   }
 
-  /** Snap to the ground under the current position (used after teleports). */
+  /** Snap to the ground under the current position (used after teleports). Casts from head height. */
   settle(): void {
     if (!this.world) return;
-    const g = this.world.ground(this.pos.x, this.pos.y + PLAYER.stepUp + 0.3, this.pos.z, 3);
+    const g = this.world.ground(this.pos.x, this.pos.y + PLAYER.height, this.pos.z, PLAYER.height + 3);
     if (g !== null) {
       this.pos.y = g;
       this.grounded = true;
       this.eyeY = g + PLAYER.eye;
+      this.safe.copy(this.pos);
     }
   }
 
@@ -105,28 +109,40 @@ export class PlayerController {
     if (!this.grounded) this.vel.y -= PLAYER.gravity * h;
     this.pos.addScaledVector(this.vel, h);
 
-    // Walls: capsule from above step height to head.
+    // Walls: capsule from above step height to head. Only the horizontal part of the push-out is applied
+    // (plus downward for ceilings): an upward push would let a jumping player ride over rails and parapets.
+    // Climbing is done exclusively by the ground probes below, which are limited to the step-up height.
     const yA = this.pos.y + PLAYER.stepUp + PLAYER.radius;
     const yB = this.pos.y + PLAYER.height - PLAYER.radius;
     this.world.resolveCapsule(this.pos.x, yA, yB, this.pos.z, PLAYER.radius, this.corr);
-    this.pos.add(this.corr);
-    if (this.corr.y < -1e-4 && this.vel.y > 0) this.vel.y = 0; // ceiling
+    this.pos.x += this.corr.x;
+    this.pos.z += this.corr.z;
+    if (this.corr.y < -1e-4) {
+      this.pos.y += this.corr.y;
+      if (this.vel.y > 0) this.vel.y = 0; // ceiling
+    }
 
-    // Ground: highest of 5 rays from step height down.
-    const from = this.pos.y + PLAYER.stepUp + 0.05;
-    const reach = PLAYER.stepUp + 0.05 + (this.grounded ? PLAYER.snap : 0.02);
+    // Ground: highest of 5 rays starting exactly at step-up height.
+    const from = this.pos.y + PLAYER.stepUp;
+    const reach = PLAYER.stepUp + (this.grounded ? PLAYER.snap : 0.02);
     let best: number | null = null;
     const r = PLAYER.radius * 0.6;
-    for (const [ox, oz] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) {
-      const g = this.world.ground(this.pos.x + ox, from, this.pos.z + oz, reach);
+    for (const [ox, oz] of PlayerController.PROBES) {
+      const g = this.world.ground(this.pos.x + ox * r, from, this.pos.z + oz * r, reach);
       if (g !== null && (best === null || g > best)) best = g;
     }
     if (best !== null && this.vel.y <= 0.01) {
       this.pos.y = best;
       this.vel.y = 0;
       this.grounded = true;
+      this.safe.copy(this.pos);
     } else {
       this.grounded = false;
+    }
+    // Kill plane: anything that falls out of the world respawns at the last safe point.
+    if (this.pos.y < -20) {
+      this.pos.copy(this.safe);
+      this.vel.set(0, 0, 0);
     }
   }
 }

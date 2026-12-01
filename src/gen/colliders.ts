@@ -17,6 +17,7 @@ export function checkRoute(route: Vec3[], bvh: MeshBVH): RouteIssue[] {
   const ray = new Ray();
   const o = new Vector3();
   const down = new Vector3(0, -1, 0);
+  const dir = new Vector3();
   const groundAt = (x: number, y: number, z: number) => {
     o.set(x, y + 0.6, z);
     ray.set(o, down);
@@ -50,14 +51,22 @@ export function checkRoute(route: Vec3[], bvh: MeshBVH): RouteIssue[] {
       const dz = z - pz;
       const dl = Math.hypot(dx, dz);
       if (dl > 1e-4) {
+        // Capsule width: rays along the centreline and both shoulders (radius 0.25 of the 0.3 m capsule).
+        const ux = dx / dl;
+        const uz = dz / dl;
+        dir.set(ux, 0, uz);
+        let blocked = false;
         for (const hgt of [0.5, 1.2, 1.75]) {
-          o.set(px, lastY + hgt, pz);
-          ray.set(o, new Vector3(dx / dl, 0, dz / dl));
-          const hit = bvh.raycastFirst(ray, DoubleSide, 0, dl + 0.05);
-          if (hit) {
-            issues.push({ segment: i, at: { x, y: lastY + hgt, z }, problem: `blocked at ${hgt} m` });
-            break;
+          for (const side of [0, 0.25, -0.25]) {
+            o.set(px - uz * side, lastY + hgt, pz + ux * side);
+            ray.set(o, dir);
+            if (bvh.raycastFirst(ray, DoubleSide, 0, dl + 0.3)) {
+              issues.push({ segment: i, at: { x, y: lastY + hgt, z }, problem: `blocked at ${hgt} m (offset ${side})` });
+              blocked = true;
+              break;
+            }
           }
+          if (blocked) break;
         }
         if (issues.length && issues[issues.length - 1].segment === i) break;
       }

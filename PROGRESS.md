@@ -64,7 +64,7 @@ Commit hygiene: 0ff9977 accidentally included early Phase 1 `src/gen/*` files.
 
 ## Phase 1: Blockout and walking
 
-Status: see Acceptance below.
+Status: done (see Acceptance).
 
 ### What was built
 
@@ -103,8 +103,64 @@ Status: see Acceptance below.
   procedural lit-window pattern). `src/lighting/`: `sky.ts` (city-glow dome), `lightPool.ts` (fixed pool of point
   lights reassigned to the most relevant generated lights). `src/materials/blockout.ts`: single node material
   driven by the `surf` attribute (seed of the Phase 2 uber material). `src/ui/debugPanel.ts` (Tweakpane).
-- Tools: `npm run test:gen` (determinism, landmarks, tower count, static + dynamic walk with the real controller),
-  `tools/plan.ts` + `tools/svg2png.mjs` (top-down plan), `tools/contact.mjs` (contact sheet).
+- Tools: `npm run test:gen` (determinism, landmarks, tower count, static + dynamic walk with the real controller,
+  jump fuzz from elevated points, walk-mode teleports, lit sources per viewpoint frustum, AO-on generation time),
+  `tools/plan.ts` + `tools/svg2png.mjs` (top-down plan), `tools/contact.mjs` (contact sheet), `tools/gen-hash.ts`
+  (shoot.mjs checks that the browser worker's city hash equals Node's).
+
+### Review round 1 (Phase 1)
+
+Findings: Reviewer A (art) 3 critical, 5 major, 6 minor; Reviewer B (engineering) 1 critical, 8 major, 8 minor.
+Fixed:
+- [A crit] Courtyard shot had nothing to show -> camera at 1.65 m on the south rim looking down the long diagonal
+  to the stair-core corner, pitched down; stacked sign blades on every face fronting the courtyard (20-50 lit
+  sources in frame now, asserted by test:gen); water reflectance lowered (0.35-0.85 with Fresnel).
+- [A crit] Rooftop shot showed no rooftop -> viewpoint at the bridge landing looking diagonally across the roof;
+  dressing placed in the view cone (collapsed tank on buckled stilts, antenna forest, squatter shack); rooftop
+  tower raised to 39-45 m.
+- [A crit] Bridge shot didn't look down a gap -> camera above the rail, pitch -0.5, looking down the long run of
+  the gap; lamps at the bottom and bulbs on wires up the far part of the gap; gap faces carry sign stacks to 30 m.
+- [A maj] Plain extruded boxes -> massing adds cantilevered volumes (0.6-1.5 m, floors 2-10) on faces fronting
+  alleys/market/courtyard, and squatter shacks on roofs.
+- [A maj] Flat ambient wash -> AO bake now also measures long-range sky visibility (30 m upward rays, same ray
+  budget); stored AO = shortAO x mix(0.22, 1, sky). Hemisphere -37% and bluer; lantern/tube falloff tightened.
+- [A maj] Hero spot hot discs -> mounted 0.8 m beyond the catwalk, aimed higher, wide fully soft cone.
+- [A maj] Entry wasted the bottom of the frame -> near sidewalk, pitch +0.2, blade stacks (85% blades on alleys).
+- [A maj] Checkerboard per-quad variation -> +-4%.
+- [A min] Strung tarps across the market aisle; stairwell soffit/landing wedge trimmed.
+- [B crit] Jumping cleared rails and parapets -> capsule push-out applies only horizontal + downward components;
+  climbing only via ground probes limited to step-up; rail/parapet colliders 2.6 m tall (chained jumps off roof
+  boxes no longer clear them); kill plane respawns at the last grounded point. test:gen jump-fuzzes 16 headings
+  from the catwalk, bridge and rooftop.
+- [B maj] Outer ground had no collider -> added. Teleports fell through -> viewpoints carry a walkable `stand`
+  position; settle ray casts from head height; test:gen teleports to every viewpoint.
+- [B maj] Node vs browser hash differed (AO) -> AO channel excluded from the structural hash (`aoHash` separate);
+  backdrop placement no longer uses trig; shoot.mjs fails a view if the browser hash differs from Node's.
+- [B maj] Generation time hidden -> test:gen times an AO-on run (7.7 s in Node in this container; 6-7 s in the
+  Chromium worker) and fails above 15 s. AO scaling for Phase 3 logged under Known issues.
+- [B maj] Shadow map rendered twice per frame -> static (`autoUpdate = false`, one `needsUpdate`).
+- [B maj] Reflector re-rendered everything -> chunks > 30 m from the courtyard and the backdrop live on layer 1,
+  which the reflector's virtual camera doesn't render.
+- [B maj] Too many draw calls -> chunks are 12 m x 24 m x 12 m (~115 chunks, was ~420).
+- [B maj] Missing acceptance evidence -> this section + docs/shots/phase-1/.
+- [B min] Step-up exactly 0.35 m; static route check uses capsule-width rays; light pool keeps slots and fades
+  swaps; no per-frame allocations in controller/collision/input; dither seed in uint; near plane 0.1.
+Not fixed / deferred (see Known issues): AO cost scaling (Phase 2/3), TRAA ghosting on reflections (Phase 2/4),
+Safari float determinism, no-op preset flags.
+
+### Acceptance (Phase 1)
+
+- Walk from `entry` to `rooftop`: **done**. `npm run test:gen` makes the real PlayerController (capsule + ground
+  probes on the collision BVH, 1/30 s steps, no jumping) walk the generated route street -> alley -> market ->
+  courtyard rim -> stair core (all floors) -> catwalk detour -> bridge -> rooftop, for every tested seed (1-24 in
+  the last run), plus a static capsule-width ray check of every route segment.
+- All seven viewpoint shots exist: **done**, `docs/shots/phase-1/*.jpg` (seed 1, Low preset, WebGPU/SwiftShader).
+- Same seed gives the same result: **done** for structure and geometry (Node run twice + browser worker vs Node
+  hash checked by shoot.mjs). The baked AO channel can differ by +-1 LSB between three-mesh-bvh builds and is
+  hashed separately; Safari/JavaScriptCore is untested (Math.sin/cos rounding could differ, see Known issues).
+- Grey-box landmarks: all seven exist and read (stairwell, courtyard flood, collapse cross-section, rooftop,
+  bridge gap, market, entry alley). Facades are still blank slabs: the detail rule is Phase 3's acceptance.
+- Generation time: 6-7 s in the Chromium worker in this (slow, software) container, dominated by AO.
 
 ## Decisions
 
@@ -146,3 +202,12 @@ Status: see Acceptance below.
   a fixed-size output, with ping-pong history instead of two full-res copies per frame.
 - The velocity MRT attachment inherits RGBA16F (8 B/px for 2 channels); try RG16F when tuning bandwidth (Phase 8).
 - Per-pass GPU timings are not broken out yet (Phase 8).
+- AO bake cost is linear in vertices (12 rays/vertex, ~7 s for 200k vertices on CPU). Phase 3's facades, kitbash
+  and cables will multiply vertex counts; plan: bake AO only on structural geometry (props get AO from GTAO and a
+  per-instance term), or move the bake to a GPU compute pass at load. Without that, the 15 s target will fail.
+- TRAA: the flood water's velocity describes the surface, not the reflected content, so reflections can ghost
+  under fast camera motion. Revisit with SSR/ripples (Phase 2/4).
+- Determinism on Safari is unverified: a few geometry values use Math.sin/cos/pow (rubble tilts, slab tips).
+  Layout decisions don't depend on trig any more, but the geometry hash could differ on JavaScriptCore.
+- Preset flags `ssr`, `gtao`, `volumetricFog`, `grain` and `dynamicResolution` exist but do nothing yet; `PHOTO`
+  is not reachable until Phase 7.

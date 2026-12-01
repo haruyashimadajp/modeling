@@ -10,7 +10,6 @@ import { Clock } from './core/loop';
 import { LANDMARKS } from './core/params';
 import { generateInWorker } from './gen/client';
 import type { CityData, Viewpoint } from './gen/types';
-import { EYE } from './gen/types';
 import { buildCityScene } from './world/city';
 import { createSky, FOG } from './lighting/sky';
 import { LightPool } from './lighting/lightPool';
@@ -45,8 +44,9 @@ async function buildCity(
   scene.add(createSky());
   const fog = new THREE.FogExp2(FOG, 0.0045);
   scene.fog = fog;
-  // Ambient: low overcast lit by city glow above (dim mauve-blue), blue-black bounce from below.
-  scene.add(new THREE.HemisphereLight(new THREE.Color(0.09, 0.085, 0.14), new THREE.Color(0.01, 0.014, 0.03), 1.5));
+  // Ambient: low overcast lit by city glow above (dim blue-mauve), blue-black bounce from below. The baked
+  // AO x sky-visibility term (surf.y) takes it away in alleys and gaps, so light comes in pools from lamps.
+  scene.add(new THREE.HemisphereLight(new THREE.Color(0.07, 0.075, 0.13), new THREE.Color(0.006, 0.01, 0.024), 0.95));
   const pool = new LightPool(city.lights, preset.maxLights, scene, 1);
   for (const h of city.heroLights) {
     const sp = new THREE.SpotLight(new THREE.Color(...h.color), h.intensity, h.distance, h.angle, h.penumbra, 2);
@@ -56,8 +56,24 @@ async function buildCity(
     sp.shadow.mapSize.set(preset.shadowMapSize, preset.shadowMapSize);
     sp.shadow.bias = -0.0004;
     sp.shadow.normalBias = 0.02;
+    // Static scene: render the shadow map once (otherwise it re-renders for the reflector camera too).
+    sp.shadow.autoUpdate = false;
+    sp.shadow.needsUpdate = true;
     scene.add(sp, sp.target);
   }
+  // Reflection budget: the planar reflector's virtual camera only sees layer 0. Chunks far from the
+  // courtyard and the backdrop go to layer 1 (main camera sees 0 and 1), so the mirror pass skips them.
+  camera.layers.enable(1);
+  const ct = city.layout.courtyard.rect;
+  const ccx = (ct.x0 + ct.x1) / 2;
+  const ccz = (ct.z0 + ct.z1) / 2;
+  cs.group.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || o.name === 'water' || o.name === 'sky') return;
+    const bs = m.geometry.boundingSphere;
+    const far = o.name === 'backdrop' || !bs || Math.hypot(bs.center.x - ccx, bs.center.z - ccz) - bs.radius > 30;
+    if (far) o.layers.set(1);
+  });
 
   const world = new CollisionWorld(city.collider);
   const player = new PlayerController(world);
@@ -66,7 +82,7 @@ async function buildCity(
   /** Shot mode places the camera exactly at the viewpoint; walk mode drops the player on the ground below it. */
   let fixedCam: Viewpoint | null = null;
   const goTo = (vp: Viewpoint) => {
-    player.teleport(vp.pos.x, vp.pos.y - EYE, vp.pos.z);
+    player.teleport(vp.stand.x, vp.stand.y, vp.stand.z);
     player.yaw = vp.yaw;
     player.pitch = vp.pitch;
     camera.fov = vp.fov;
@@ -120,7 +136,7 @@ async function buildCity(
         camera.position.copy(eyeV);
         camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
       }
-      pool.update(camera.position);
+      pool.update(camera.position, dt);
     },
   };
 }
@@ -163,7 +179,7 @@ async function main(): Promise<void> {
   };
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 2000);
+  const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 2000);
   let content: Content;
   // eslint-disable-next-line prefer-const
   let post: PostPipeline;

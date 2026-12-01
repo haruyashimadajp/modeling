@@ -7,6 +7,7 @@ import type { MeshBuilder, ColliderBuilder, V3 } from './builder';
 import type { Circulation, HeroLight, Layout, Light, Rect, Tower, Walkway } from './types';
 import { BAY, FLOOR_H, HALF, MAT, rectW, rectD } from './types';
 import { CORE, coreFrame } from './circulation';
+import { openFaces, cantileverDepth, type OpenFace } from './massing';
 
 export interface BlockoutOut {
   lights: Light[];
@@ -140,7 +141,10 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     { x0: st.x1, z0: HALF, x1: OUT, z1: st.z1 },
     { x0: -OUT, z0: st.z1, x1: OUT, z1: OUT },
   ];
-  for (const o of outer) mb.face([(o.x0 + o.x1) / 2, 0, (o.z0 + o.z1) / 2], [1, 0, 0], [0, 0, -1], rectW(o) / 2, rectD(o) / 2, [0, 1, 0], MAT.ASPHALT, { segU: 8, segV: 8, alive: 0.6 });
+  for (const o of outer) {
+    mb.face([(o.x0 + o.x1) / 2, 0, (o.z0 + o.z1) / 2], [1, 0, 0], [0, 0, -1], rectW(o) / 2, rectD(o) / 2, [0, 1, 0], MAT.ASPHALT, { segU: 8, segV: 8, alive: 0.6 });
+    cb.quad([o.x0, 0, o.z1], [o.x1, 0, o.z1], [o.x1, 0, o.z0], [o.x0, 0, o.z0]);
+  }
   // Invisible boundary so the player stays in the block and on the near side of the street.
   const B = HALF + 3;
   cb.box(-B - 1, -1, -B - 1, B + 1, 6, -B);
@@ -203,6 +207,19 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
       }
       edgeBoxes(tier.rect, top, top + t.parapet, -0.25, 0, MAT.CONCRETE_DARK, null, true, cuts);
     }
+    // Cantilevered volumes over the open space (massing stage decided where).
+    for (const c of t.cantilevers) {
+      const r = t.rect;
+      let x0: number, x1: number, z0: number, z1: number;
+      if (c.face === 'E') [x0, x1, z0, z1] = [r.x1, r.x1 + c.depth, c.a0, c.a1];
+      else if (c.face === 'W') [x0, x1, z0, z1] = [r.x0 - c.depth, r.x0, c.a0, c.a1];
+      else if (c.face === 'S') [x0, x1, z0, z1] = [c.a0, c.a1, r.z1, r.z1 + c.depth];
+      else [x0, x1, z0, z1] = [c.a0, c.a1, r.z0 - c.depth, r.z0];
+      solid(x0, c.y0, z0, x1, c.y1, z1, mat);
+      // slab lip under and on top of the box
+      mb.box(x0 - 0.06, c.y0 - 0.18, z0 - 0.06, x1 + 0.06, c.y0, z1 + 0.06, MAT.SLAB, { segU: BAY });
+      mb.box(x0 - 0.04, c.y1, z0 - 0.04, x1 + 0.04, c.y1 + 0.5, z1 + 0.04, MAT.CONCRETE_DARK, { segU: BAY, skip: ['ny'] });
+    }
     roofStuff(t);
   }
 
@@ -212,7 +229,8 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     const all = exclude ? [exclude, ...cuts] : cuts;
     const emit = (x0: number, z0: number, x1: number, z1: number) => {
       mb.box(x0, y0, z0, x1, y1, z1, mat, { segU: BAY, skip: out > 0 ? [] : ['ny'] });
-      if (collide) cb.box(x0, y0, z0, x1, y1, z1);
+      // Parapet colliders extend to 2.6 m (invisible) so jumping - even chained off roof boxes - can't clear them.
+      if (collide) cb.box(x0, y0, z0, x1, out < 0 ? Math.max(y1, y0 + 2.6) : y1, z1);
     };
     const xCuts = (zLine: number) => all.filter((c) => zLine >= c.z0 - 0.3 && zLine <= c.z1 + 0.3).map((c) => [c.x0, c.x1] as [number, number]);
     const zCuts = (xLine: number) => all.filter((c) => xLine >= c.x0 - 0.3 && xLine <= c.x1 + 0.3).map((c) => [c.z0, c.z1] as [number, number]);
@@ -291,6 +309,17 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
       if (tr.chance(0.5)) mb.beam([ax - 0.6, y + h * 0.5, az], [ax + 0.6, y + h * 0.5, az], 0.04, 0.04, MAT.METAL);
       if (tr.chance(0.3)) mb.beam([ax, y + h * 0.4, az - 0.5], [ax, y + h * 0.4, az + 0.5], 0.04, 0.04, MAT.METAL);
     }
+    // Squatter shacks: corrugated lean-tos built on dead roofs.
+    const shacks = t === R ? 0 : tr.int(0, t.dead > 0.2 ? 2 : 1);
+    for (let i = 0; i < shacks; i++) {
+      const w = tr.range(1.8, 3.0);
+      const d = tr.range(1.6, 2.4);
+      const sx = tr.chance(0.5) ? r.x0 + 0.3 : r.x1 - 0.3 - w;
+      const sz = tr.range(r.z0 + 0.3, r.z1 - 0.3 - d);
+      if (busy(sx + w / 2, sz + d / 2, 1.2)) continue;
+      shack(sx, y, sz, w, d, tr);
+    }
+    if (t === R) rooftopSet(tr);
     // AC / plant boxes.
     const boxes = tr.int(1, 4);
     for (let i = 0; i < boxes; i++) {
@@ -315,6 +344,72 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
       if (Math.hypot(a.x + vx * tt - x, a.z + vz * tt - z) < d) return true;
     }
     return false;
+  }
+
+  function shack(x: number, y: number, z: number, w: number, d: number, tr: Rng): void {
+    const h0 = tr.range(2.0, 2.3);
+    const h1 = h0 + tr.range(0.25, 0.5);
+    solid(x, y, z, x + w, y + h0, z + d, MAT.CORRUGATED, ['ny'], { segU: 9, segV: 9 });
+    // sloped roof sheet overhanging
+    mb.beam([x - 0.2, y + h1, z + d / 2], [x + w + 0.2, y + h0 + 0.05, z + d / 2], d + 0.4, 0.04, MAT.RUST);
+    // door slab
+    mb.box(x + w * 0.3, y, z - 0.02, x + w * 0.3 + 0.8, y + 1.9, z, MAT.METAL, { skip: ['pz'] });
+  }
+
+  /** The rooftop landmark: dressing placed in the view cone from the bridge landing (3-12 m). */
+  function rooftopSet(tr: Rng): void {
+    const r = R.rect;
+    const y = R.height;
+    const vp = { x: (fr.bridgeX[0] + fr.bridgeX[1]) / 2, z: r.z1 - 1.6 };
+    const sgn = core.doorFace === 'E' ? 1 : -1;
+    const fx = sgn > 0 ? r.x0 + 0.5 : r.x1 - 0.5;
+    let dx = fx - vp.x;
+    let dz = r.z0 - 8 - vp.z;
+    const dl = Math.hypot(dx, dz);
+    dx /= dl;
+    dz /= dl;
+    const at = (dist: number, lat: number): [number, number] => [vp.x + dx * dist - dz * lat, vp.z + dz * dist + dx * lat];
+    const inRoof = (x: number, z: number, m: number) => x > r.x0 + m && x < r.x1 - m && z > r.z0 + m && z < r.z1 - m;
+    const place = (dist: number, lat: number, m: number): [number, number] | null => {
+      for (const l of [lat, -lat, lat * 1.4, -lat * 1.4]) {
+        const [x, z] = at(dist, l);
+        if (inRoof(x, z, m) && !nearRoute(x, y, z, m + 0.5)) return [x, z];
+      }
+      return null;
+    };
+    // Collapsed water tank on buckled stilts.
+    const tank = place(tr.range(5, 7), 2.6, 1.3);
+    if (tank) {
+      const [cx, cz] = tank;
+      const rad = 1.1;
+      mb.beam([cx - 0.8, y, cz - 0.8], [cx - 0.6, y + 1.5, cz - 0.7], 0.12, 0.12, MAT.RUST);
+      mb.beam([cx + 0.8, y, cz - 0.8], [cx + 0.3, y + 0.7, cz - 0.4], 0.12, 0.12, MAT.RUST);
+      mb.beam([cx - 0.8, y, cz + 0.8], [cx - 0.7, y + 1.4, cz + 0.7], 0.12, 0.12, MAT.RUST);
+      mb.obox([cx + 0.2, y + rad * 0.85, cz], [0.87, 0.5, 0], [-0.5, 0.87, 0], [0, 0, 1], rad, rad * 0.95, rad, MAT.RUST);
+      cb.box(cx - rad, y, cz - rad, cx + rad, y + 1.9, cz + rad);
+    }
+    // Antenna forest: bent masts, cross arms, a dish.
+    const ant = place(tr.range(7, 10), -2.4, 1.0);
+    if (ant) {
+      for (let i = 0; i < 9; i++) {
+        const ax = ant[0] + tr.range(-1.4, 1.4);
+        const az = ant[1] + tr.range(-1.4, 1.4);
+        if (!inRoof(ax, az, 0.3) || nearRoute(ax, y, az, 0.6)) continue;
+        const h = tr.range(3, 9);
+        const mid: V3 = [ax + tr.range(-0.2, 0.2), y + h * 0.55, az + tr.range(-0.2, 0.2)];
+        const tip: V3 = tr.chance(0.55) ? [mid[0] + tr.range(-1.6, 1.6), y + h * tr.range(0.6, 0.85), mid[2] + tr.range(-1.6, 1.6)] : [ax, y + h, az];
+        mb.beam([ax, y, az], mid, 0.08, 0.08, MAT.METAL);
+        mb.beam(mid, tip, 0.05, 0.05, MAT.METAL);
+        for (let k = 0; k < 3; k++) {
+          const yy = y + h * (0.3 + k * 0.18);
+          if (tr.chance(0.6)) mb.beam([ax - 0.5, yy, az], [ax + 0.5, yy, az], 0.035, 0.035, MAT.METAL);
+        }
+      }
+      mb.obox([ant[0], y + 1.6, ant[1]], [0.7, 0.7, 0], [-0.7, 0.7, 0], [0, 0, 1], 0.05, 0.6, 0.6, MAT.METAL);
+    }
+    // Squatter shack near the outer corner.
+    const sh = place(tr.range(10, 12), 2.4, 1.6);
+    if (sh) shack(sh[0] - 1.2, y, sh[1] - 1, 2.4, 2.0, tr);
   }
 
   function exclude(t: Tower): boolean {
@@ -542,8 +637,8 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
         mb.box(a0, y + i * r - 0.05, fr.zLand + i * t, a1, y + (i + 1) * r, fr.zLand + (i + 1) * t, MAT.CONCRETE, { skip: ['ny'] });
         mb.box(b0, ym + i * r - 0.05, fr.zMid - (i + 1) * t, b1, ym + (i + 1) * r, fr.zMid - i * t, MAT.CONCRETE, { skip: ['ny'] });
       }
-      mb.beam([(a0 + a1) / 2, y - 0.12, fr.zLand], [(a0 + a1) / 2, ym - 0.12, fr.zMid], a1 - a0, 0.16, MAT.CONCRETE_DARK);
-      mb.beam([(b0 + b1) / 2, ym - 0.12, fr.zMid], [(b0 + b1) / 2, y + FLOOR_H - 0.12, fr.zLand], b1 - b0, 0.16, MAT.CONCRETE_DARK);
+      mb.beam([(a0 + a1) / 2, y - 0.12 + 0.1, fr.zLand + 0.18], [(a0 + a1) / 2, ym - 0.12 - 0.1, fr.zMid - 0.18], a1 - a0 - 0.02, 0.16, MAT.CONCRETE_DARK);
+      mb.beam([(b0 + b1) / 2, ym - 0.12 + 0.1, fr.zMid - 0.18], [(b0 + b1) / 2, y + FLOOR_H - 0.12 - 0.1, fr.zLand + 0.18], b1 - b0 - 0.02, 0.16, MAT.CONCRETE_DARK);
       cb.beam([(a0 + a1) / 2, y - 0.05, fr.zLand - t / 2], [(a0 + a1) / 2, ym - 0.05, fr.zMid - t / 2], a1 - a0, 0.1);
       cb.beam([(b0 + b1) / 2, ym - 0.05, fr.zMid + t / 2], [(b0 + b1) / 2, y + FLOOR_H - 0.05, fr.zLand + t / 2], b1 - b0, 0.1);
       // Top treads (between the ramp ends and the landings).
@@ -577,8 +672,8 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
           lights.push({
             pos: { x: (inn.x0 + inn.x1) / 2, y: ty - 0.25, z: tz },
             color: [0.55, 1.0, 0.6],
-            intensity: 2.2,
-            distance: 7,
+            intensity: 2.0,
+            distance: 4.6,
             priority: f < 3 ? 3 : 1,
             kind: 'fluoro',
           });
@@ -613,7 +708,8 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
       }
       mb.beam([p[0], y + railH, p[2]], [q[0], y + railH, q[2]], 0.06, 0.05, MAT.METAL);
       mb.beam([p[0], y + 0.55, p[2]], [q[0], y + 0.55, q[2]], 0.035, 0.035, MAT.METAL);
-      cb.beam([p[0], y + 0.6, p[2]], [q[0], y + 0.6, q[2]], 0.06, 1.2);
+      // Collider is 2.6 m tall (invisible above the 1.05 m rail): no jump, even chained off a crate, clears it.
+      cb.beam([p[0], y + 1.3, p[2]], [q[0], y + 1.3, q[2]], 0.06, 2.6);
     }
     // Under-deck stringers / brackets.
     if (w.kind === 'bridge') {
@@ -689,7 +785,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
         const lx = front - lane.dir * 0.2;
         mb.beam([lx, lo - 0.05, lz], [lx, lo - 0.35, lz], 0.01, 0.01, MAT.METAL);
         mb.box(lx - 0.14, lo - 0.65, lz - 0.14, lx + 0.14, lo - 0.35, lz + 0.14, MAT.EMISSIVE_WARM);
-        lights.push({ pos: { x: lx, y: lo - 0.6, z: lz }, color: [1.0, 0.62, 0.3], intensity: 1.6, distance: 6, priority: 2, kind: 'lantern' });
+        lights.push({ pos: { x: lx, y: lo - 0.6, z: lz }, color: [1.0, 0.62, 0.3], intensity: 1.4, distance: 3.8, priority: 2, kind: 'lantern' });
         // crates
         if (tr.chance(0.6) && clear(xi + lane.dir * 0.35, z1 - 0.45)) {
           const cx = xi + lane.dir * 0.35;
@@ -700,95 +796,115 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     }
   }
 
+  // Strung tarps across the market aisle (sagging, 2.9-3.4 m), so the market reads as one covered space.
+  {
+    const m = layout.market;
+    const tr = new Rng(layout.seed, 3100);
+    for (let z = m.z0 + tr.range(0.8, 2.0); z < m.z1 - 2.0; z += tr.range(2.6, 3.8)) {
+      const d = tr.range(1.6, 2.4);
+      const yE = tr.range(3.1, 3.4);
+      const sag = tr.range(0.25, 0.45);
+      const xm = (m.x0 + m.x1) / 2;
+      const segs: [number, number][] = [[m.x0 + 0.2, yE], [xm, yE - sag], [m.x1 - 0.2, yE + tr.range(-0.2, 0.2)]];
+      for (let i = 0; i + 1 < segs.length; i++) {
+        const [xa, ya] = segs[i];
+        const [xb, yb] = segs[i + 1];
+        const nx = -(yb - ya);
+        const ny = xb - xa;
+        const nl = Math.hypot(nx, ny);
+        const n: V3 = [nx / nl, ny / nl, 0];
+        mb.rawQuad([xa, ya, z + d], [xb, yb, z + d], [xb, yb, z], [xa, ya, z], n, MAT.TARP);
+        mb.rawQuad([xa, ya, z], [xb, yb, z], [xb, yb, z + d], [xa, ya, z + d], [-n[0], -n[1], 0], MAT.TARP);
+      }
+      // the rope it hangs from
+      mb.beam([m.x0, yE + 0.05, z + d / 2], [xm, yE - sag + 0.05, z + d / 2], 0.015, 0.015, MAT.METAL);
+      mb.beam([xm, yE - sag + 0.05, z + d / 2], [m.x1, yE + 0.05, z + d / 2], 0.015, 0.015, MAT.METAL);
+    }
+  }
+
   // ---------------------------------------------------------------------------------------------
   // Sign blanks on faces fronting open space (blockout for Phase 4 signage) + neon lights.
+  // Blade signs project perpendicular to the wall in vertical stacks (3-15 m), so the overhead layering of
+  // the alley and the courtyard's reflections are designed now; Phase 4 swaps the blanks for SDF neon.
   {
     const tr = new Rng(layout.seed, 4000);
-    const open: Rect[] = [...layout.alleys, layout.market, court.rect, layout.bridgeGap];
     const neon: [number, [number, number, number]][] = [
       [MAT.EMISSIVE_CYAN, [0.2, 0.9, 1.0]],
       [MAT.EMISSIVE_MAGENTA, [1.0, 0.2, 0.62]],
       [MAT.EMISSIVE_AMBER, [1.0, 0.62, 0.15]],
       [MAT.EMISSIVE_WARM, [1.0, 0.8, 0.6]],
     ];
-    for (const t of layout.towers) {
-      if (t === C || t.role === 'annex') continue;
-      const faces: { n: [number, number]; plane: number; a0: number; a1: number }[] = [];
-      for (const o of open) {
-        const zo0 = Math.max(t.rect.z0, o.z0);
-        const zo1 = Math.min(t.rect.z1, o.z1);
-        const xo0 = Math.max(t.rect.x0, o.x0);
-        const xo1 = Math.min(t.rect.x1, o.x1);
-        if (zo1 - zo0 > 1.5 && Math.abs(t.rect.x1 - o.x0) < 1.3) faces.push({ n: [1, 0], plane: t.rect.x1, a0: zo0, a1: zo1 });
-        if (zo1 - zo0 > 1.5 && Math.abs(t.rect.x0 - o.x1) < 1.3) faces.push({ n: [-1, 0], plane: t.rect.x0, a0: zo0, a1: zo1 });
-        if (xo1 - xo0 > 1.5 && Math.abs(t.rect.z1 - o.z0) < 1.3) faces.push({ n: [0, 1], plane: t.rect.z1, a0: xo0, a1: xo1 });
-        if (xo1 - xo0 > 1.5 && Math.abs(t.rect.z0 - o.z1) < 1.3) faces.push({ n: [0, -1], plane: t.rect.z0, a0: xo0, a1: xo1 });
-      }
-      for (const f of faces) {
-        let a = f.a0 + tr.range(0.4, 1.6);
-        while (a < f.a1 - 0.8) {
-          // Skip the stair core door face (keep the door and catwalk clear).
-          const nearCore = t === S && f.plane === fr.doorX && a < core.rect.z1 + 0.5;
-          const blade = tr.chance(0.65);
-          const y0 = tr.range(3.2, 5.5) + (tr.chance(0.4) ? tr.int(1, 3) * FLOOR_H : 0);
-          const h = blade ? tr.range(2.0, 4.8) : tr.range(0.7, 1.2);
-          const wdt = blade ? tr.range(0.7, 1.1) : tr.range(1.8, 3.2);
-          const th = blade ? 0.22 : 0.18;
-          const alive = t.dead < 0.5 ? 1 : 0.4;
-          if (!nearCore && y0 + h < t.height - 1) {
-            const [mat, col] = neon[tr.int(0, neon.length - 1)];
-            const lit = tr.chance(0.85 * alive);
-            const [nx, nz] = f.n;
-            const out0 = 0.15;
-            if (blade) {
-              // Perpendicular to the wall: large faces look along the open space.
-              const out1 = out0 + wdt;
-              const [x0, x1] = nx !== 0 ? (nx > 0 ? [f.plane + out0, f.plane + out1] : [f.plane - out1, f.plane - out0]) : [a, a + th];
-              const [z0, z1] = nz !== 0 ? (nz > 0 ? [f.plane + out0, f.plane + out1] : [f.plane - out1, f.plane - out0]) : [a, a + th];
-              mb.box(x0, y0, z0, x1, y0 + h, z1, MAT.METAL);
-              const e = 0.012;
-              if (nx !== 0) {
-                mb.box(x0 + 0.06, y0 + 0.08, z0 - e, x1 - 0.06, y0 + h - 0.08, z0, lit ? mat : MAT.GLASS, { skip: ['pz'] });
-                mb.box(x0 + 0.06, y0 + 0.08, z1, x1 - 0.06, y0 + h - 0.08, z1 + e, lit ? mat : MAT.GLASS, { skip: ['nz'] });
-              } else {
-                mb.box(x0 - e, y0 + 0.08, z0 + 0.06, x0, y0 + h - 0.08, z1 - 0.06, lit ? mat : MAT.GLASS, { skip: ['px'] });
-                mb.box(x1, y0 + 0.08, z0 + 0.06, x1 + e, y0 + h - 0.08, z1 - 0.06, lit ? mat : MAT.GLASS, { skip: ['nx'] });
-              }
-              // bracket
-              const by = y0 + h + 0.15;
-              const mid = nx !== 0 ? (z0 + z1) / 2 : (x0 + x1) / 2;
-              if (nx !== 0) mb.beam([f.plane, by, mid], [f.plane + nx * (out1 + 0.05), by, mid], 0.05, 0.05, MAT.METAL);
-              else mb.beam([mid, by, f.plane], [mid, by, f.plane + nz * (out1 + 0.05)], 0.05, 0.05, MAT.METAL);
-              if (lit) {
-                const cx = (x0 + x1) / 2 + nz * 0;
-                const cz = (z0 + z1) / 2;
-                lights.push({ pos: { x: cx, y: y0 + h / 2, z: cz }, color: col, intensity: 1.2 + h * 0.4, distance: 9, priority: 2, kind: 'neon' });
-              }
-            } else {
-              // Flat box sign on the wall.
-              const along = nx !== 0 ? 'z' : 'x';
-              const a1 = Math.min(f.a1 - 0.2, a + wdt);
-              if (along === 'z') {
-                const [x0, x1] = nx > 0 ? [f.plane, f.plane + th] : [f.plane - th, f.plane];
-                mb.box(x0, y0, a, x1, y0 + h, a1, MAT.METAL);
-                const fx = nx > 0 ? x1 : x0 - 0.012;
-                mb.box(fx, y0 + 0.08, a + 0.08, fx + 0.012, y0 + h - 0.08, a1 - 0.08, lit ? mat : MAT.GLASS, { skip: [nx > 0 ? 'nx' : 'px'] });
-              } else {
-                const [z0, z1] = nz > 0 ? [f.plane, f.plane + th] : [f.plane - th, f.plane];
-                mb.box(a, y0, z0, a1, y0 + h, z1, MAT.METAL);
-                const fz = nz > 0 ? z1 : z0 - 0.012;
-                mb.box(a + 0.08, y0 + 0.08, fz, a1 - 0.08, y0 + h - 0.08, fz + 0.012, lit ? mat : MAT.GLASS, { skip: [nz > 0 ? 'nz' : 'pz'] });
-              }
-              if (lit) {
-                const off = 0.6;
-                const lx = nx !== 0 ? f.plane + nx * off : (a + a1) / 2;
-                const lz = nz !== 0 ? f.plane + nz * off : (a + a1) / 2;
-                lights.push({ pos: { x: lx, y: y0 + h / 2, z: lz }, color: col, intensity: 1.0 + wdt * 0.3, distance: 8, priority: 2, kind: 'neon' });
-              }
-            }
-          }
-          a += blade ? tr.range(1.2, 3.0) : wdt + tr.range(0.8, 2.4);
+    const cw = circ.walkways.find((w) => w.kind === 'catwalk')!;
+    const sign = (f: OpenFace, a: number, y0: number, blade: boolean, h: number, wdt: number, lit: boolean): void => {
+      const [mat, col] = neon[tr.int(0, neon.length - 1)];
+      const nx = f.face === 'E' ? 1 : f.face === 'W' ? -1 : 0;
+      const nz = f.face === 'S' ? 1 : f.face === 'N' ? -1 : 0;
+      const plane = f.plane;
+      const th = blade ? 0.22 : 0.18;
+      const e = 0.012;
+      if (blade) {
+        const out0 = 0.15;
+        const out1 = out0 + wdt;
+        const [x0, x1] = nx !== 0 ? (nx > 0 ? [plane + out0, plane + out1] : [plane - out1, plane - out0]) : [a, a + th];
+        const [z0, z1] = nz !== 0 ? (nz > 0 ? [plane + out0, plane + out1] : [plane - out1, plane - out0]) : [a, a + th];
+        mb.box(x0, y0, z0, x1, y0 + h, z1, MAT.METAL);
+        const fm = lit ? mat : MAT.GLASS;
+        if (nx !== 0) {
+          mb.box(x0 + 0.06, y0 + 0.08, z0 - e, x1 - 0.06, y0 + h - 0.08, z0, fm, { skip: ['pz'] });
+          mb.box(x0 + 0.06, y0 + 0.08, z1, x1 - 0.06, y0 + h - 0.08, z1 + e, fm, { skip: ['nz'] });
+        } else {
+          mb.box(x0 - e, y0 + 0.08, z0 + 0.06, x0, y0 + h - 0.08, z1 - 0.06, fm, { skip: ['px'] });
+          mb.box(x1, y0 + 0.08, z0 + 0.06, x1 + e, y0 + h - 0.08, z1 - 0.06, fm, { skip: ['nx'] });
         }
+        const by = y0 + h + 0.15;
+        const mid = nx !== 0 ? (z0 + z1) / 2 : (x0 + x1) / 2;
+        if (nx !== 0) mb.beam([plane, by, mid], [plane + nx * (out1 + 0.05), by, mid], 0.05, 0.05, MAT.METAL);
+        else mb.beam([mid, by, plane], [mid, by, plane + nz * (out1 + 0.05)], 0.05, 0.05, MAT.METAL);
+        if (lit) lights.push({ pos: { x: (x0 + x1) / 2, y: y0 + h / 2, z: (z0 + z1) / 2 }, color: col, intensity: 1.2 + h * 0.4, distance: 8, priority: 2, kind: 'neon' });
+      } else {
+        const a1 = Math.min(f.a1 - 0.2, a + wdt);
+        if (nx !== 0) {
+          const [x0, x1] = nx > 0 ? [plane, plane + th] : [plane - th, plane];
+          mb.box(x0, y0, a, x1, y0 + h, a1, MAT.METAL);
+          const fx = nx > 0 ? x1 : x0 - e;
+          mb.box(fx, y0 + 0.08, a + 0.08, fx + e, y0 + h - 0.08, a1 - 0.08, lit ? mat : MAT.GLASS, { skip: [nx > 0 ? 'nx' : 'px'] });
+        } else {
+          const [z0, z1] = nz > 0 ? [plane, plane + th] : [plane - th, plane];
+          mb.box(a, y0, z0, a1, y0 + h, z1, MAT.METAL);
+          const fz = nz > 0 ? z1 : z0 - e;
+          mb.box(a + 0.08, y0 + 0.08, fz, a1 - 0.08, y0 + h - 0.08, fz + e, lit ? mat : MAT.GLASS, { skip: [nz > 0 ? 'nz' : 'pz'] });
+        }
+        if (lit) {
+          const lx = nx !== 0 ? plane + nx * 0.6 : (a + a1) / 2;
+          const lz = nz !== 0 ? plane + nz * 0.6 : (a + a1) / 2;
+          lights.push({ pos: { x: lx, y: y0 + h / 2, z: lz }, color: col, intensity: 1.0 + wdt * 0.3, distance: 8, priority: 2, kind: 'neon' });
+        }
+      }
+    };
+    for (const f of openFaces(layout)) {
+      const t = f.tower;
+      if (t === C) continue;
+      const alive = t.dead < 0.5 ? 1 : 0.45;
+      const isStairDoorFace = t === S && f.face === core.doorFace;
+      let a = f.a0 + tr.range(0.3, 1.2);
+      while (a < f.a1 - 0.8) {
+        const blade = tr.chance(f.kind === 'alley' ? 0.85 : f.kind === 'gap' ? 0.5 : 0.65);
+        const rows = blade ? tr.int(1, f.kind === 'gap' ? 5 : 3) : tr.int(1, 2);
+        let y = tr.range(3.2, 5.0);
+        let wdtUsed = 0;
+        for (let k = 0; k < rows; k++) {
+          const h = blade ? tr.range(1.8, 4.2) : tr.range(0.7, 1.2);
+          const wdt = blade ? tr.range(0.7, 1.1) : tr.range(1.8, 3.2);
+          wdtUsed = Math.max(wdtUsed, wdt);
+          const y1 = y + h;
+          if (y1 > Math.min(t.height - 1, f.kind === 'gap' ? 30 : 16)) break;
+          const blocked =
+            cantileverDepth(t, f.face, a, y - 0.3, y1 + 0.5) > 0 ||
+            (isStairDoorFace && (a < core.rect.z1 + 0.4 || (y < cw.y + 2.6 && y1 > cw.y - 0.6)));
+          if (!blocked) sign(f, a, y, blade, h, wdt, tr.chance(0.88 * alive));
+          y = y1 + tr.range(0.7, 2.6);
+        }
+        a += blade ? tr.range(0.9, 2.2) : wdtUsed + tr.range(0.6, 1.8);
       }
     }
   }
@@ -835,26 +951,33 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     const gx = (g.x0 + g.x1) / 2;
     mb.box(gx - 0.2, 3.0, g.z1 - 0.25, gx + 0.2, 3.25, g.z1, MAT.METAL);
     mb.box(gx - 0.15, 2.97, g.z1 - 0.22, gx + 0.15, 3.0, g.z1 - 0.03, MAT.EMISSIVE_AMBER, { skip: ['py'] });
-    lights.push({ pos: { x: gx, y: 2.6, z: g.z1 - 0.6 }, color: [1.0, 0.5, 0.16], intensity: 5, distance: 14, priority: 3, kind: 'sodium' });
-    // Bare bulbs on wires at several heights down the gap.
-    for (let k = 0; k < 4; k++) {
-      const yb = (2 + k * 2.5 + rng.range(0, 1.5)) * FLOOR_H;
-      if (yb > layout.towers[layout.rooftopId].height - 4) break;
-      const bx = g.x0 + rng.range(0.5, rectW(g) - 0.5);
+    lights.push({ pos: { x: gx, y: 2.6, z: g.z1 - 0.6 }, color: [1.0, 0.5, 0.16], intensity: 9, distance: 16, priority: 4, kind: 'sodium' });
+    // A green-white fluorescent tube at the far (courtyard) end of the gap, at ground level.
+    const ex = core.doorFace === 'E' ? g.x1 - 0.4 : g.x0 + 0.4;
+    mb.box(ex - 0.05, 2.4, g.z0 + 0.4, ex + 0.05, 2.46, g.z1 - 0.4, MAT.EMISSIVE_GREEN);
+    lights.push({ pos: { x: ex, y: 2.2, z: (g.z0 + g.z1) / 2 }, color: [0.6, 1.0, 0.7], intensity: 6, distance: 12, priority: 4, kind: 'fluoro' });
+    // Bare bulbs on wires at several heights, spread along the far part of the gap (the bridge sits at the
+    // courtyard end and looks down the long run).
+    const farSide = core.doorFace === 'E' ? -1 : 1;
+    const xNear = farSide < 0 ? g.x1 : g.x0;
+    const topY = layout.towers[layout.rooftopId].height - 5;
+    for (let k = 0; k < 6; k++) {
+      const yb = 4 + (k / 5) * (topY - 4) + rng.range(-1, 1);
+      const bx = xNear + farSide * rng.range(rectW(g) * 0.3, rectW(g) - 0.4);
       const bz = g.z0 + rng.range(0.6, rectD(g) - 0.6);
       mb.beam([bx, yb + 0.6, g.z0], [bx, yb + 0.6, g.z1], 0.02, 0.02, MAT.METAL);
       mb.beam([bx, yb + 0.6, bz], [bx, yb + 0.35, bz], 0.01, 0.01, MAT.METAL);
       mb.box(bx - 0.06, yb + 0.2, bz - 0.06, bx + 0.06, yb + 0.35, bz + 0.06, MAT.EMISSIVE_WARM);
       lights.push({ pos: { x: bx, y: yb + 0.1, z: bz }, color: [1.0, 0.68, 0.42], intensity: 3.5, distance: 11, priority: 3, kind: 'tungsten' });
-    }
+  }
   }
   // Squatters' lamps inside the collapsed tower's cross-section (warm points in the dark slabs).
   {
     const info = C.collapse!;
     const tr = new Rng(layout.seed, 5000);
     const W = info.face === 'W';
-    for (let i = 0; i < 3; i++) {
-      const f = tr.int(1, Math.max(1, Math.min(info.intactFloors - 1, 8)));
+    for (let i = 0; i < 6; i++) {
+      const f = tr.int(1, Math.max(1, Math.min(info.intactFloors - 1, 10)));
       const l = info.loss[f];
       if (!Number.isFinite(l)) continue;
       const d = Math.min(rectW(C.rect) - 1, l + tr.range(0.8, 2.5));
@@ -873,7 +996,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
   {
     const cw = circ.walkways.find((w) => w.kind === 'catwalk')!;
     const doorE = core.doorFace === 'E';
-    const fx = doorE ? cw.rect.x1 - 0.2 : cw.rect.x0 + 0.2;
+    const fx = doorE ? cw.rect.x1 + 0.8 : cw.rect.x0 - 0.8;
     const fz = cw.rect.z1 - 0.3;
     const fy = cw.y + 3.2;
     mb.beam([doorE ? cw.rect.x0 : cw.rect.x1, fy, fz], [fx, fy, fz], 0.06, 0.06, MAT.METAL);
@@ -883,12 +1006,12 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     heroLights.push({
       name: 'collapse',
       pos: { x: fx, y: fy - 0.4, z: fz },
-      target: { x: faceX, y: cw.y - 2, z: (C.rect.z0 + C.rect.z1) / 2 },
+      target: { x: faceX, y: cw.y + 6, z: (C.rect.z0 + C.rect.z1) / 2 },
       color: [1.0, 0.78, 0.55],
       intensity: 900,
       distance: 45,
-      angle: 0.55,
-      penumbra: 0.6,
+      angle: 0.6,
+      penumbra: 1.0,
     });
   }
 

@@ -31,22 +31,27 @@ export class Input {
     window.addEventListener('blur', () => this.keys.clear());
   }
 
+  private readonly it: MoveIntent = { forward: 0, right: 0, run: false, jump: false, up: 0 };
+  private readonly lk: [number, number] = [0, 0];
+
+  /** Current intent (reused object: read it, don't keep it). */
   intent(): MoveIntent {
     const k = (c: string) => (this.keys.has(c) ? 1 : 0);
-    return {
-      forward: k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown'),
-      right: k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft'),
-      run: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
-      jump: this.keys.has('Space'),
-      up: k('KeyE') - k('KeyQ'),
-    };
+    const it = this.it;
+    it.forward = k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown');
+    it.right = k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft');
+    it.run = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    it.jump = this.keys.has('Space');
+    it.up = k('KeyE') - k('KeyQ');
+    return it;
   }
 
-  /** Mouse delta since last call (pixels). */
+  /** Mouse delta since last call (pixels). Reused tuple. */
   look(): [number, number] {
-    const r: [number, number] = [this.dx, this.dy];
+    this.lk[0] = this.dx;
+    this.lk[1] = this.dy;
     this.dx = 0;
     this.dy = 0;
-    return r;
+    return this.lk;
   }
 }

@@ -3,7 +3,7 @@
 // ColliderBuilder emits a triangle soup for the collision BVH. Both are plain arrays: worker friendly.
 
 import type { ChunkData, Vec3 } from './types';
-import { CHUNK } from './types';
+import { CHUNK, CHUNK_Y } from './types';
 
 const FAR = 48;
 import { hash3f } from './rng';
@@ -36,7 +36,7 @@ export class MeshBuilder {
     // Everything well outside the footprint (outer ground) goes into one 'far' chunk.
     const far = Math.abs(x) > FAR || Math.abs(z) > FAR;
     const cx = far ? 99 : Math.floor(x / CHUNK);
-    const cy = far ? 0 : Math.floor(y / CHUNK);
+    const cy = far ? 0 : Math.floor(y / CHUNK_Y);
     const cz = far ? 99 : Math.floor(z / CHUNK);
     const key = far ? 'far' : `${cx},${cy},${cz}`;
     let a = this.chunks.get(key);
