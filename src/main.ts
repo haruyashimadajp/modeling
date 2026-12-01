@@ -222,7 +222,7 @@ async function main(): Promise<void> {
         // Stop rendering so every capture of this page sees the same frame.
         renderer.setAnimationLoop(null);
         window.__shot.ready = true;
-        window.__shot.info = { backend, preset: preset.name, frames: clock.frame, hash: info.hash, tris: renderer.info.render.triangles, draws: renderer.info.render.drawCalls };
+        window.__shot.info = { backend, preset: preset.name, frames: clock.frame, hash: info.hash, genMs: info.ms_total, tris: renderer.info.render.triangles, draws: renderer.info.render.drawCalls };
       }
     } catch (err) {
       renderer.setAnimationLoop(null);

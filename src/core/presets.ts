@@ -55,7 +55,7 @@ const low: Preset = {
   shadowMapSize: 1024,
   volumetricFog: false,
   backdropDensity: 0.5,
-  exposure: 1.0,
+  exposure: 1.25,
   planarReflection: 0.5,
   ssr: true,
   gtao: true,

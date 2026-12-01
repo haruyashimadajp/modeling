@@ -70,9 +70,10 @@ export function generateViewpoints(layout: Layout, circ: Circulation): Viewpoint
     // Lean on the courtyard-side rail mid-span; look down the gap toward the courtyard end.
     const p = mark('bridge');
     const bw = circ.walkways.find((w) => w.kind === 'bridge' && w.route)!;
-    const ex = sgn > 0 ? bw.rect.x1 - 0.3 : bw.rect.x0 + 0.3;
+    // Camera right above the rail line (leaning over it) so the rail runs along the frame edge.
+    const ex = sgn > 0 ? bw.rect.x1 + 0.05 : bw.rect.x0 - 0.05;
     const gz = (bw.rect.z0 + S.rect.z0) / 2 + 0.6;
-    vps.push({ name: 'bridge', pos: { x: ex, y: p.y + EYE, z: gz }, yaw: yawTo(sgn, 0.25), pitch: -0.78, fov: 80 });
+    vps.push({ name: 'bridge', pos: { x: ex, y: p.y + EYE, z: gz }, yaw: yawTo(sgn, 0.15), pitch: -0.95, fov: 80 });
   }
   return vps;
 }

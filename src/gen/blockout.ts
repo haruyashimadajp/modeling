@@ -833,15 +833,20 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
   {
     const g = layout.bridgeGap;
     const gx = (g.x0 + g.x1) / 2;
-    const gz = (g.z0 + g.z1) / 2;
     mb.box(gx - 0.2, 3.0, g.z1 - 0.25, gx + 0.2, 3.25, g.z1, MAT.METAL);
     mb.box(gx - 0.15, 2.97, g.z1 - 0.22, gx + 0.15, 3.0, g.z1 - 0.03, MAT.EMISSIVE_AMBER, { skip: ['py'] });
     lights.push({ pos: { x: gx, y: 2.6, z: g.z1 - 0.6 }, color: [1.0, 0.5, 0.16], intensity: 5, distance: 14, priority: 3, kind: 'sodium' });
-    const yb = 3 * FLOOR_H + rng.range(0, 2 * FLOOR_H);
-    const bx = g.x0 + rng.range(0.5, rectW(g) - 0.5);
-    mb.beam([bx, yb + 0.5, g.z0], [bx, yb + 0.5, gz], 0.03, 0.03, MAT.METAL);
-    mb.box(bx - 0.06, yb + 0.25, gz - 0.06, bx + 0.06, yb + 0.4, gz + 0.06, MAT.EMISSIVE_WARM);
-    lights.push({ pos: { x: bx, y: yb + 0.2, z: gz }, color: [1.0, 0.7, 0.45], intensity: 2.2, distance: 9, priority: 3, kind: 'tungsten' });
+    // Bare bulbs on wires at several heights down the gap.
+    for (let k = 0; k < 4; k++) {
+      const yb = (2 + k * 2.5 + rng.range(0, 1.5)) * FLOOR_H;
+      if (yb > layout.towers[layout.rooftopId].height - 4) break;
+      const bx = g.x0 + rng.range(0.5, rectW(g) - 0.5);
+      const bz = g.z0 + rng.range(0.6, rectD(g) - 0.6);
+      mb.beam([bx, yb + 0.6, g.z0], [bx, yb + 0.6, g.z1], 0.02, 0.02, MAT.METAL);
+      mb.beam([bx, yb + 0.6, bz], [bx, yb + 0.35, bz], 0.01, 0.01, MAT.METAL);
+      mb.box(bx - 0.06, yb + 0.2, bz - 0.06, bx + 0.06, yb + 0.35, bz + 0.06, MAT.EMISSIVE_WARM);
+      lights.push({ pos: { x: bx, y: yb + 0.1, z: bz }, color: [1.0, 0.68, 0.42], intensity: 3.5, distance: 11, priority: 3, kind: 'tungsten' });
+    }
   }
   // Squatters' lamps inside the collapsed tower's cross-section (warm points in the dark slabs).
   {
@@ -880,8 +885,8 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
       pos: { x: fx, y: fy - 0.4, z: fz },
       target: { x: faceX, y: cw.y - 2, z: (C.rect.z0 + C.rect.z1) / 2 },
       color: [1.0, 0.78, 0.55],
-      intensity: 120,
-      distance: 40,
+      intensity: 900,
+      distance: 45,
       angle: 0.55,
       penumbra: 0.6,
     });
