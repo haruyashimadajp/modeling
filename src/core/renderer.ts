@@ -7,8 +7,9 @@ export interface RendererInfo {
   backend: 'webgpu' | 'webgl2';
 }
 
-export const TONE_MAPPINGS: Record<AppParams['tm'], THREE.ToneMapping> = {
-  neutral: THREE.NeutralToneMapping,
+export const TONE_MAPPINGS: Record<AppParams['tm'], THREE.ToneMapping | 'neutral'> = {
+  neutral: 'neutral',
+  'neutral-stock': THREE.NeutralToneMapping,
   agx: THREE.AgXToneMapping,
   aces: THREE.ACESFilmicToneMapping,
 };
@@ -18,8 +19,8 @@ export async function createRenderer(params: AppParams, preset: Preset, containe
     antialias: false, // TAA handles AA; MSAA would multiply tile memory on Apple GPUs.
     forceWebGL: params.webgl,
     powerPreference: 'high-performance',
-    // Needed for the stats overlay and (Phase 8) GPU-time driven dynamic resolution.
-    trackTimestamp: params.debug || preset.dynamicResolution,
+    // Stats overlay only for now; Phase 8 dynamic resolution will also enable it.
+    trackTimestamp: params.debug,
     // Reversed-Z: near 0.05 / far 2000 m with posters and decals needs the precision.
     // WebGL2 fallback needs EXT_clip_control for it; keep it off there.
     reversedDepthBuffer: !params.webgl,
@@ -29,8 +30,8 @@ export async function createRenderer(params: AppParams, preset: Preset, containe
   const backend = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'webgpu' : 'webgl2';
   applyPixelRatio(renderer, preset, params.scale);
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.toneMapping = TONE_MAPPINGS[params.tm];
-  renderer.toneMappingExposure = preset.exposure;
+  // Tone mapping and exposure are applied by the post pipeline (renderer output transform is off there).
+  renderer.toneMapping = THREE.NoToneMapping;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = preset.shadowMapSize > 0;
   renderer.shadowMap.type = THREE.PCFShadowMap;

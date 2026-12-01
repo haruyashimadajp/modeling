@@ -63,7 +63,7 @@ const launchArgs = args.webgl
      '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-angle=vulkan', '--disable-features=SkiaGraphite'];
 
 // Console noise that is not a failure.
-const BENIGN = [/GPU stall due to ReadPixels/, /\[vite\]/, /Failed to load resource.*favicon/];
+const BENIGN = [/GPU stall due to ReadPixels/, /\[vite\] (connecting|connected)/, /Failed to load resource.*favicon/];
 
 /** Image stats + JPEG re-encode of one PNG buffer, in a blank page (so every JPEG is the same frame). */
 async function analyse(browser, png, maxBytes) {
@@ -123,20 +123,30 @@ try {
     const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
     const logs = [];
     const errors = [];
+    // Fail fast: the first page error, console error or failed module request aborts the wait.
+    let failFast;
+    const failed = new Promise((_, reject) => { failFast = reject; });
+    failed.catch(() => undefined);
+    const fail = (line) => { errors.push(line); failFast(new Error(line)); };
     page.on('console', (m) => {
       const line = `[${m.type()}] ${m.text()}`;
       logs.push(line);
-      if (m.type() === 'error' && !BENIGN.some((r) => r.test(line))) errors.push(line);
+      if (m.type() === 'error' && !BENIGN.some((r) => r.test(line))) fail(line);
     });
-    page.on('pageerror', (e) => { logs.push(`[pageerror] ${e.message}`); errors.push(`[pageerror] ${e.message}`); });
+    page.on('pageerror', (e) => { logs.push(`[pageerror] ${e.message}`); fail(`[pageerror] ${e.message}`); });
+    page.on('requestfailed', (r) => fail(`[requestfailed] ${r.url()} ${r.failure()?.errorText ?? ''}`));
+    page.on('response', (r) => { if (r.status() >= 400 && !/favicon/.test(r.url())) fail(`[http ${r.status()}] ${r.url()}`); });
     const t0 = Date.now();
     try {
       await page.goto(url);
       let state;
       try {
-        await page.waitForFunction(() => window.__shot && (window.__shot.ready || window.__shot.error), null, {
-          timeout: timeoutMs, polling: 500,
-        });
+        await Promise.race([
+          page.waitForFunction(() => window.__shot && (window.__shot.ready || window.__shot.error), null, {
+            timeout: timeoutMs, polling: 500,
+          }),
+          failed,
+        ]);
         state = await page.evaluate(() => window.__shot);
       } catch (e) {
         state = { ready: false, error: String(e) };

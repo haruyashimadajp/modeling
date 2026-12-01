@@ -22,8 +22,8 @@ export interface AppParams {
   scale: number | null;
   /** 'city' (default) or 'test' (Phase 0 renderer test scene). */
   scene: 'city' | 'test';
-  /** Tone mapping operator: neutral (default), agx, aces. */
-  tm: 'neutral' | 'agx' | 'aces';
+  /** Tone mapping operator: neutral (soft-toe custom, default), neutral-stock, agx, aces. */
+  tm: 'neutral' | 'neutral-stock' | 'agx' | 'aces';
   /** Shot mode only: let simulation time run (to check TAA under motion). */
   motion: boolean;
 }
@@ -53,11 +53,11 @@ export function readParams(search: string = window.location.search): AppParams {
     debug: flag('debug'),
     shot: flag('shot'),
     webgl: flag('webgl'),
-    time: Number.isFinite(Number(q.get('time') ?? 'x')) ? Number(q.get('time')) : 12.5,
+    time: q.get('time') && Number.isFinite(Number(q.get('time'))) ? Number(q.get('time')) : 12.5,
     frames: Math.max(1, parseIntSafe(q.get('frames'), 64)),
     scale,
     scene: q.get('scene') === 'test' ? 'test' : 'city',
-    tm: q.get('tm') === 'agx' ? 'agx' : q.get('tm') === 'aces' ? 'aces' : 'neutral',
+    tm: (['neutral-stock', 'agx', 'aces'] as const).find((t) => t === q.get('tm')) ?? 'neutral',
     motion: flag('motion'),
   };
 }

@@ -27,12 +27,17 @@ async function main(): Promise<void> {
   const params = readParams();
   const preset = PRESETS[params.preset];
   if (params.shot) document.body.classList.add('shot');
+  if (params.debug) document.body.classList.add('debug');
   window.__shot = { ready: false };
 
   const container = document.getElementById('app')!;
   setProgress(0.02, 'starting renderer');
   const { renderer, backend } = await createRenderer(params, preset, container);
-  renderer.onDeviceLost = (info: { message: string }) => reportError(`device lost: ${info.message}`);
+  const defaultLost = renderer.onDeviceLost.bind(renderer);
+  renderer.onDeviceLost = (info: { message: string }) => {
+    defaultLost(info as never);
+    reportError(`device lost: ${info.message}`);
+  };
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 2000);
@@ -49,8 +54,17 @@ async function main(): Promise<void> {
     camera.updateProjectionMatrix();
     applyPixelRatio(renderer, preset, params.scale);
     renderer.setSize(window.innerWidth, window.innerHeight);
+    post.resize();
   };
-  window.addEventListener('resize', onResize);
+  let resizeQueued = false;
+  window.addEventListener('resize', () => {
+    if (resizeQueued) return;
+    resizeQueued = true;
+    requestAnimationFrame(() => {
+      resizeQueued = false;
+      onResize();
+    });
+  });
   // DPR changes (window moved to another display) do not fire resize everywhere.
   const watchDpr = () =>
     matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener(
@@ -64,7 +78,7 @@ async function main(): Promise<void> {
   watchDpr();
 
   finishLoading();
-  const clock = new Clock(params.shot && !params.motion, params.time);
+  const clock = new Clock(params.shot && !params.motion, params.time, params.shot && params.motion ? 1 / 30 : 0);
   renderer.setAnimationLoop(() => {
     try {
       clock.tick();

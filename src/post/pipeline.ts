@@ -8,7 +8,10 @@
 // accumulation node). Exposure is a single control: renderer.toneMappingExposure.
 
 import * as THREE from 'three/webgpu';
-import { mrt, output, pass, velocity, renderOutput, screenCoordinate, frameId, hash, vec3, vec4, float, uniform } from 'three/tsl';
+import {
+  mrt, output, pass, velocity, renderOutput, screenCoordinate, frameId, hash, vec3, vec4, float, uniform,
+  Fn, min, max, mix, select, smoothstep, luminance,
+} from 'three/tsl';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import type { Preset } from '../core/presets';
@@ -19,8 +22,10 @@ export interface PostOptions {
   bloomStrength: number;
   bloomRadius: number;
   bloomThreshold: number;
-  toneMapping: THREE.ToneMapping;
+  /** 'neutral' = soft-toe Neutral (custom, default); otherwise a stock three operator. */
+  toneMapping: THREE.ToneMapping | 'neutral';
   dither: boolean;
+  exposure: number;
 }
 
 export interface PostPipeline {
@@ -28,10 +33,43 @@ export interface PostPipeline {
   options: PostOptions;
   render(): void;
   rebuild(opts: Partial<PostOptions>): void;
+  setExposure(v: number): void;
+  /** Call after renderer.setSize / setPixelRatio. */
+  resize(): void;
   dispose(): void;
 }
 
-export function postOptionsFromPreset(preset: Preset, toneMapping: THREE.ToneMapping): PostOptions {
+/** Bloom runs at a fixed internal height so its radius is a constant fraction of the frame at any resolution. */
+const BLOOM_LINES = 360;
+
+/**
+ * Khronos PBR Neutral with a softened toe and less highlight desaturation. The stock operator subtracts up to
+ * 0.04 from every channel (crushing night shadows and pushing dark tints to pure hue) and desaturates
+ * aggressively above ~2x, which turns neon pastel. TOE scales the offset, DESAT the shoulder desaturation.
+ */
+const softNeutral = Fn(([c]: [any]) => {
+  const TOE = 0.25;
+  const DESAT = 0.05;
+  const start = 0.8 - 0.04;
+  const x = min(c.r, min(c.g, c.b));
+  const offset = select(x.lessThan(0.08), x.sub(x.mul(x).mul(6.25)), float(0.04)).mul(TOE);
+  const col = c.sub(offset);
+  const peak = max(col.r, max(col.g, col.b));
+  const d = 1 - start;
+  const newPeak = float(1).sub(float(d * d).div(peak.add(d - start)));
+  const comp = col.mul(newPeak.div(peak));
+  const g = float(1).sub(float(1).div(peak.sub(newPeak).mul(DESAT).add(1)));
+  const shoulder = mix(comp, vec3(newPeak), g);
+  return select(peak.lessThan(start), col, shoulder);
+});
+
+/** Bright pass on a mix of luminance and max channel so saturated magenta/blue neon blooms like cyan. */
+const neonHighPass = Fn(({ input, threshold, smoothWidth }: { input: any; threshold: any; smoothWidth: any }) => {
+  const v = mix(luminance(input.rgb), max(input.r, max(input.g, input.b)), 0.6);
+  return mix(vec4(0), input, smoothstep(threshold, threshold.add(smoothWidth), v));
+});
+
+export function postOptionsFromPreset(preset: Preset, toneMapping: THREE.ToneMapping | 'neutral'): PostOptions {
   return {
     taa: preset.taa,
     bloom: preset.bloom,
@@ -40,11 +78,12 @@ export function postOptionsFromPreset(preset: Preset, toneMapping: THREE.ToneMap
     bloomThreshold: preset.bloomThreshold,
     toneMapping,
     dither: true,
+    exposure: preset.exposure,
   };
 }
 
 /** Blue-black shadow lift (display referred). Phase 4 replaces this with the LUT grade. */
-const LIFT = uniform(new THREE.Vector3(0.004, 0.006, 0.014));
+const LIFT = uniform(new THREE.Vector3(0.003, 0.005, 0.012));
 
 export function createPostPipeline(
   renderer: THREE.WebGPURenderer,
@@ -54,6 +93,24 @@ export function createPostPipeline(
 ): PostPipeline {
   const pipeline = new THREE.RenderPipeline(renderer);
   pipeline.outputColorTransform = false;
+  // Exposure is applied in scene-linear before bloom, so the bloom threshold is exposure-independent and
+  // there is exactly one exposure control. renderer.toneMappingExposure stays 1.
+  renderer.toneMappingExposure = 1;
+  const exposure = uniform(initial.exposure);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let bloomNode: any = null;
+  // Nodes owning render targets from the current build; disposed before every rebuild.
+  let owned: { dispose(): void }[] = [];
+  const disposeOwned = () => {
+    for (const n of owned) n.dispose();
+    owned = [];
+  };
+  const size = new THREE.Vector2();
+  const updateBloomScale = () => {
+    if (!bloomNode) return;
+    renderer.getDrawingBufferSize(size);
+    bloomNode.setResolutionScale(Math.min(1, BLOOM_LINES / Math.max(1, size.y)));
+  };
   const state: PostPipeline = {
     pipeline,
     options: { ...initial },
@@ -62,28 +119,51 @@ export function createPostPipeline(
       Object.assign(state.options, opts);
       build();
     },
-    dispose: () => pipeline.dispose(),
+    setExposure: (v) => {
+      state.options.exposure = v;
+      exposure.value = v;
+    },
+    resize: updateBloomScale,
+    dispose: () => {
+      disposeOwned();
+      pipeline.dispose();
+    },
   };
 
   function build(): void {
     const o = state.options;
+    disposeOwned();
     const scenePass = pass(scene, camera);
+    owned.push(scenePass);
     if (o.taa) scenePass.setMRT(mrt({ output, velocity }));
     const color = scenePass.getTextureNode('output');
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let hdr: any = color;
-    if (o.taa) hdr = traa(color, scenePass.getTextureNode('depth'), scenePass.getTextureNode('velocity'), camera);
+    if (o.taa) {
+      hdr = traa(color, scenePass.getTextureNode('depth'), scenePass.getTextureNode('velocity'), camera);
+      owned.push(hdr);
+    }
+    exposure.value = o.exposure;
+    hdr = vec4(hdr.rgb.mul(exposure), hdr.a);
+    bloomNode = null;
     if (o.bloom) {
-      const b = bloom(hdr, 1, o.bloomRadius, o.bloomThreshold);
+      const b = bloom(hdr, o.bloomStrength, o.bloomRadius, o.bloomThreshold);
+      owned.push(b);
+      b.highPassFn = neonHighPass;
+      bloomNode = b;
+      updateBloomScale();
       // Soft knee so flickering tubes fade in and out of the bloom instead of popping.
       b.smoothWidth.value = Math.max(0.5, o.bloomThreshold);
       // Tight core, faint long tail (mip 0 is the sharpest).
       const w = [1.0, 0.55, 0.35, 0.28, 0.22];
       b.bloomTintColors.forEach((v: THREE.Vector3, i: number) => v.setScalar(w[i]));
-      hdr = hdr.add(b.mul(o.bloomStrength));
+      hdr = hdr.add(b);
     }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let ldr: any = renderOutput(hdr, o.toneMapping, THREE.SRGBColorSpace);
+    let ldr: any =
+      o.toneMapping === 'neutral'
+        ? renderOutput(vec4(softNeutral(hdr.rgb), hdr.a), THREE.NoToneMapping, THREE.SRGBColorSpace)
+        : renderOutput(hdr, o.toneMapping, THREE.SRGBColorSpace);
     ldr = vec4(ldr.rgb.add(LIFT.mul(float(1).sub(ldr.rgb))), ldr.a);
     if (o.dither) {
       // Triangular-PDF dither, +-1 LSB, decorrelated per frame.

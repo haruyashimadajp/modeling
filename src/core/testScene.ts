@@ -29,7 +29,7 @@ export function buildTestScene(scene: THREE.Scene, camera: THREE.PerspectiveCame
     scene.add(b);
   }
   // Hue chart: palette colours at 1x, 4x, 16x, 64x emissive.
-  const palette = [0x22e0ff, 0xff2f9a, 0xffa020, 0xff7a1c, 0x7dff6a, 0xffd2a0];
+  const palette = [0x22e0ff, 0xff2f9a, 0xffa020, 0xff7a1c, 0x9fe870, 0xffd2a0];
   const levels = [1, 4, 16, 64];
   palette.forEach((c, i) => {
     levels.forEach((lv, j) => {
@@ -51,7 +51,7 @@ export function buildTestScene(scene: THREE.Scene, camera: THREE.PerspectiveCame
     scene.add(l);
   });
   // Shadow-casting sodium lamp.
-  const lamp = new THREE.SpotLight(0xff9a40, 60, 30, Math.PI / 5, 0.5, 2);
+  const lamp = new THREE.SpotLight(0xff9a40, 600, 30, Math.PI / 5, 0.5, 2);
   lamp.position.set(5, 7, 2);
   lamp.target.position.set(0, 0, -4);
   lamp.castShadow = true;
@@ -74,7 +74,7 @@ export function buildTestScene(scene: THREE.Scene, camera: THREE.PerspectiveCame
     new THREE.MeshBasicNodeMaterial({ color: new THREE.Color(0xff2f9a).multiplyScalar(8) }),
   );
   scene.add(mover);
-  scene.add(new THREE.HemisphereLight(0x3a2a40, 0x05070c, 0.5));
+  scene.add(new THREE.HemisphereLight(0x1c2438, 0x05070c, 0.5));
   camera.position.set(0, 1.65, 6);
   camera.lookAt(0, 1.8, -3);
   return {

@@ -13,5 +13,5 @@ html, body { margin: 0; height: 100%; background: #05060a; overflow: hidden; col
 #hint { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); color: #8893a5; background: #0008;
   padding: 6px 12px; pointer-events: none; z-index: 5; }
 #hint.hidden { display: none; }
-.shot #hint, .shot #stats { display: none; }
+.shot #hint, .shot:not(.debug) #stats { display: none; }
 .shot #loading { display: none; }

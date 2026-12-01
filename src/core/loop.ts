@@ -11,7 +11,8 @@ export class Clock {
   frame = 0;
   private last = performance.now();
 
-  constructor(private frozen: boolean, startTime: number) {
+  /** fixedDt > 0: deterministic step per frame (shot mode with motion). */
+  constructor(private frozen: boolean, startTime: number, private fixedDt = 0) {
     this.time = startTime;
   }
 
@@ -19,7 +20,7 @@ export class Clock {
     const now = performance.now();
     this.frameMs = now - this.last;
     this.last = now;
-    this.dt = this.frozen ? 0 : Math.min(0.1, this.frameMs / 1000);
+    this.dt = this.frozen ? 0 : this.fixedDt > 0 ? this.fixedDt : Math.min(0.1, this.frameMs / 1000);
     this.time += this.dt;
     this.frame++;
   }

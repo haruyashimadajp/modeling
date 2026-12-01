@@ -38,6 +38,26 @@ Fixed:
 Deferred (logged under Known issues): dynamic resolution needs a TRAA fork; velocity attachment format;
 per-pass GPU timing (Phase 8).
 
+### Review round 2 (Phase 0)
+
+Findings: Reviewer A 0 critical, 2 major, 5 minor; Reviewer B 0 critical, 2 major, 9 minor.
+Fixed:
+- Bloom radius depended on render resolution -> bloom runs at a fixed internal height (360 lines) via
+  `BloomNode.setResolutionScale`, updated on resize.
+- Stock Neutral crushed shadows / pastelised >2x -> custom soft-toe Neutral in TSL (toe 0.25x, desat 0.05) is the
+  default (`?tm=neutral-stock|agx|aces` to compare). Emissive budget for authors: sign faces 1-4x, hot cores <= 8x.
+- Shoot waited the full timeout on module-load errors -> waits race against first page error / console error /
+  failed request / HTTP >= 400.
+- `rebuild()` leaked render targets -> nodes owned by a build are disposed before the next build and on dispose.
+- Minor: exposure applied in scene-linear before bloom (threshold exposure-independent, one control); bright pass
+  on luminance/max-channel mix so magenta blooms like cyan; fixed dt 1/30 in motion shots; brighter sodium spot so
+  shadows are visible; blue-black ambient and sick-green swatch; default onDeviceLost still called; narrower
+  benign console filter; timestamps only with `?debug`; stats visible in debug shots; bloom strength via uniform;
+  resize coalesced per frame; empty `?time=` uses the default.
+Not re-reviewed by a dedicated Phase 0 round 3: the Phase 1 reviewers (fresh pair) review the whole tree including
+the post chain; their findings on it are logged under Phase 1.
+Commit hygiene: 0ff9977 accidentally included early Phase 1 `src/gen/*` files.
+
 ### Acceptance
 
 - "A test scene screenshot is produced from the container": done (WebGPU backend and WebGL2 fallback both render).
