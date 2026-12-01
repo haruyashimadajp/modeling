@@ -1,0 +1,219 @@
+// Geometry builders. MeshBuilder emits merged, chunked geometry (8 m cells keyed by primitive centroid)
+// with a packed per-vertex attribute `surf` = [matId, ao, alive, variation] (unorm8x4).
+// ColliderBuilder emits a triangle soup for the collision BVH. Both are plain arrays: worker friendly.
+
+import type { ChunkData, Vec3 } from './types';
+import { CHUNK } from './types';
+
+const FAR = 48;
+import { hash3f } from './rng';
+
+export type V3 = [number, number, number];
+
+class Acc {
+  pos: number[] = [];
+  nrm: number[] = [];
+  surf: number[] = [];
+  idx: number[] = [];
+  constructor(public cx: number, public cy: number, public cz: number) {}
+}
+
+export interface FaceOpts {
+  /** Max segment length along u / v (m). Larger faces are subdivided (for AO, chunking, later attributes). */
+  segU?: number;
+  segV?: number;
+  /** Override the alive value (0..1) instead of sampling the zone function. */
+  alive?: number;
+}
+
+export class MeshBuilder {
+  private chunks = new Map<string, Acc>();
+  quads = 0;
+
+  constructor(private aliveAt: (x: number, y: number, z: number) => number) {}
+
+  private acc(x: number, y: number, z: number): Acc {
+    // Everything well outside the footprint (outer ground) goes into one 'far' chunk.
+    const far = Math.abs(x) > FAR || Math.abs(z) > FAR;
+    const cx = far ? 99 : Math.floor(x / CHUNK);
+    const cy = far ? 0 : Math.floor(y / CHUNK);
+    const cz = far ? 99 : Math.floor(z / CHUNK);
+    const key = far ? 'far' : `${cx},${cy},${cz}`;
+    let a = this.chunks.get(key);
+    if (!a) {
+      a = new Acc(cx, cy, cz);
+      this.chunks.set(key, a);
+    }
+    return a;
+  }
+
+  /** Raw quad, corners CCW seen from the normal side. */
+  rawQuad(p0: V3, p1: V3, p2: V3, p3: V3, n: V3, mat: number, alive?: number): void {
+    const cx = (p0[0] + p1[0] + p2[0] + p3[0]) / 4;
+    const cy = (p0[1] + p1[1] + p2[1] + p3[1]) / 4;
+    const cz = (p0[2] + p1[2] + p2[2] + p3[2]) / 4;
+    const a = this.acc(cx, cy, cz);
+    const base = a.pos.length / 3;
+    const variation = Math.floor(hash3f(Math.round(cx * 7), Math.round(cy * 7), Math.round(cz * 7)) * 255);
+    for (const p of [p0, p1, p2, p3]) {
+      a.pos.push(p[0], p[1], p[2]);
+      a.nrm.push(n[0], n[1], n[2]);
+      const al = alive ?? this.aliveAt(p[0], p[1], p[2]);
+      a.surf.push(mat, 255, Math.round(al * 255), variation);
+    }
+    a.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    this.quads++;
+  }
+
+  /** Face centred at c with half-axes u (length hu) and v (length hv); u x v must equal n. */
+  face(c: V3, u: V3, v: V3, hu: number, hv: number, n: V3, mat: number, o: FaceOpts = {}): void {
+    if (hu <= 1e-4 || hv <= 1e-4) return;
+    const su = Math.max(1, Math.ceil((hu * 2) / (o.segU ?? 1e9) - 1e-6));
+    const sv = Math.max(1, Math.ceil((hv * 2) / (o.segV ?? 1e9) - 1e-6));
+    for (let j = 0; j < sv; j++) {
+      const v0 = -hv + (2 * hv * j) / sv;
+      const v1 = -hv + (2 * hv * (j + 1)) / sv;
+      for (let i = 0; i < su; i++) {
+        const u0 = -hu + (2 * hu * i) / su;
+        const u1 = -hu + (2 * hu * (i + 1)) / su;
+        const P = (uu: number, vv: number): V3 => [
+          c[0] + u[0] * uu + v[0] * vv,
+          c[1] + u[1] * uu + v[1] * vv,
+          c[2] + u[2] * uu + v[2] * vv,
+        ];
+        this.rawQuad(P(u0, v0), P(u1, v0), P(u1, v1), P(u0, v1), n, mat, o.alive);
+      }
+    }
+  }
+
+  /** Axis-aligned box. skip: faces to omit, any of 'px','nx','py','ny','pz','nz'. */
+  box(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, mat: number, o: FaceOpts & { skip?: string[] } = {}): void {
+    if (x1 - x0 <= 1e-4 || y1 - y0 <= 1e-4 || z1 - z0 <= 1e-4) return;
+    const cx = (x0 + x1) / 2;
+    const cy = (y0 + y1) / 2;
+    const cz = (z0 + z1) / 2;
+    const hx = (x1 - x0) / 2;
+    const hy = (y1 - y0) / 2;
+    const hz = (z1 - z0) / 2;
+    const s = o.skip ?? [];
+    const wall = { segU: o.segU, segV: o.segV, alive: o.alive };
+    const flat = { segU: o.segU, segV: o.segU, alive: o.alive };
+    if (!s.includes('px')) this.face([x1, cy, cz], [0, 0, -1], [0, 1, 0], hz, hy, [1, 0, 0], mat, wall);
+    if (!s.includes('nx')) this.face([x0, cy, cz], [0, 0, 1], [0, 1, 0], hz, hy, [-1, 0, 0], mat, wall);
+    if (!s.includes('pz')) this.face([cx, cy, z1], [1, 0, 0], [0, 1, 0], hx, hy, [0, 0, 1], mat, wall);
+    if (!s.includes('nz')) this.face([cx, cy, z0], [-1, 0, 0], [0, 1, 0], hx, hy, [0, 0, -1], mat, wall);
+    if (!s.includes('py')) this.face([cx, y1, cz], [1, 0, 0], [0, 0, -1], hx, hz, [0, 1, 0], mat, flat);
+    if (!s.includes('ny')) this.face([cx, y0, cz], [1, 0, 0], [0, 0, 1], hx, hz, [0, -1, 0], mat, flat);
+  }
+
+  /** Oriented box: centre c, orthonormal axes a (x), b (y), d (z) with half extents. */
+  obox(c: V3, a: V3, b: V3, d: V3, ha: number, hb: number, hd: number, mat: number, alive?: number): void {
+    const add = (s1: number, v1: V3, s2: number, v2: V3, s3: number, v3: V3): V3 => [
+      c[0] + v1[0] * s1 + v2[0] * s2 + v3[0] * s3,
+      c[1] + v1[1] * s1 + v2[1] * s2 + v3[1] * s3,
+      c[2] + v1[2] * s1 + v2[2] * s2 + v3[2] * s3,
+    ];
+    const neg = (v: V3): V3 => [-v[0], -v[1], -v[2]];
+    const o = { alive };
+    // +a, -a, +b, -b, +d, -d ; for each: centre, u, v with u x v = n
+    this.face(add(ha, a, 0, b, 0, d), neg(d), b, hd, hb, a, mat, o);
+    this.face(add(-ha, a, 0, b, 0, d), d, b, hd, hb, neg(a), mat, o);
+    this.face(add(0, a, hb, b, 0, d), a, neg(d), ha, hd, b, mat, o);
+    this.face(add(0, a, -hb, b, 0, d), a, d, ha, hd, neg(b), mat, o);
+    this.face(add(0, a, 0, b, hd, d), a, b, ha, hb, d, mat, o);
+    this.face(add(0, a, 0, b, -hd, d), neg(a), b, ha, hb, neg(d), mat, o);
+  }
+
+  /** Box spanning segment p->q with square-ish cross-section (w across, h up). For rails, struts, ramps. */
+  beam(p: V3, q: V3, w: number, h: number, mat: number, up: V3 = [0, 1, 0], alive?: number): void {
+    const f = frameAlong(p, q, up);
+    if (!f) return;
+    this.obox(f.c, f.side, f.up, f.dir, w / 2, h / 2, f.len / 2, mat, alive);
+  }
+
+  finish(): ChunkData[] {
+    const out: ChunkData[] = [];
+    const keys = [...this.chunks.keys()].sort();
+    for (const key of keys) {
+      const a = this.chunks.get(key)!;
+      out.push({
+        key,
+        cx: a.cx,
+        cy: a.cy,
+        cz: a.cz,
+        position: new Float32Array(a.pos),
+        normal: new Float32Array(a.nrm),
+        surf: new Uint8Array(a.surf),
+        index: new Uint32Array(a.idx),
+      });
+    }
+    return out;
+  }
+}
+
+export function frameAlong(p: V3, q: V3, upHint: V3): { c: V3; dir: V3; side: V3; up: V3; len: number } | null {
+  const dir: V3 = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+  const len = Math.hypot(dir[0], dir[1], dir[2]);
+  if (len < 1e-5) return null;
+  dir[0] /= len;
+  dir[1] /= len;
+  dir[2] /= len;
+  let up = upHint;
+  if (Math.abs(dir[0] * up[0] + dir[1] * up[1] + dir[2] * up[2]) > 0.98) up = [1, 0, 0];
+  // side = up x dir ; up' = dir x side  -> (side, up', dir) right handed: side x up' = dir
+  let side: V3 = [up[1] * dir[2] - up[2] * dir[1], up[2] * dir[0] - up[0] * dir[2], up[0] * dir[1] - up[1] * dir[0]];
+  const sl = Math.hypot(side[0], side[1], side[2]);
+  side = [side[0] / sl, side[1] / sl, side[2] / sl];
+  const up2: V3 = [dir[1] * side[2] - dir[2] * side[1], dir[2] * side[0] - dir[0] * side[2], dir[0] * side[1] - dir[1] * side[0]];
+  return { c: [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, (p[2] + q[2]) / 2], dir, side, up: up2, len };
+}
+
+export class ColliderBuilder {
+  tris: number[] = [];
+
+  tri(a: V3, b: V3, c: V3): void {
+    this.tris.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+  }
+  quad(p0: V3, p1: V3, p2: V3, p3: V3): void {
+    this.tri(p0, p1, p2);
+    this.tri(p0, p2, p3);
+  }
+  box(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): void {
+    if (x1 - x0 <= 1e-4 || y1 - y0 <= 1e-4 || z1 - z0 <= 1e-4) return;
+    const P = (x: number, y: number, z: number): V3 => [x, y, z];
+    this.quad(P(x1, y0, z1), P(x1, y0, z0), P(x1, y1, z0), P(x1, y1, z1));
+    this.quad(P(x0, y0, z0), P(x0, y0, z1), P(x0, y1, z1), P(x0, y1, z0));
+    this.quad(P(x0, y0, z1), P(x1, y0, z1), P(x1, y1, z1), P(x0, y1, z1));
+    this.quad(P(x1, y0, z0), P(x0, y0, z0), P(x0, y1, z0), P(x1, y1, z0));
+    this.quad(P(x0, y1, z1), P(x1, y1, z1), P(x1, y1, z0), P(x0, y1, z0));
+    this.quad(P(x0, y0, z0), P(x1, y0, z0), P(x1, y0, z1), P(x0, y0, z1));
+  }
+  obox(c: V3, a: V3, b: V3, d: V3, ha: number, hb: number, hd: number): void {
+    const P = (sa: number, sb: number, sd: number): V3 => [
+      c[0] + a[0] * sa * ha + b[0] * sb * hb + d[0] * sd * hd,
+      c[1] + a[1] * sa * ha + b[1] * sb * hb + d[1] * sd * hd,
+      c[2] + a[2] * sa * ha + b[2] * sb * hb + d[2] * sd * hd,
+    ];
+    const faces: [number, number, number][][] = [
+      [[1, -1, 1], [1, -1, -1], [1, 1, -1], [1, 1, 1]],
+      [[-1, -1, -1], [-1, -1, 1], [-1, 1, 1], [-1, 1, -1]],
+      [[-1, 1, 1], [1, 1, 1], [1, 1, -1], [-1, 1, -1]],
+      [[-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1]],
+      [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]],
+      [[1, -1, -1], [-1, -1, -1], [-1, 1, -1], [1, 1, -1]],
+    ];
+    for (const f of faces) this.quad(P(...f[0]), P(...f[1]), P(...f[2]), P(...f[3]));
+  }
+  beam(p: V3, q: V3, w: number, h: number, up: V3 = [0, 1, 0]): void {
+    const f = frameAlong(p, q, up);
+    if (!f) return;
+    this.obox(f.c, f.side, f.up, f.dir, w / 2, h / 2, f.len / 2);
+  }
+  finish(): Float32Array {
+    return new Float32Array(this.tris);
+  }
+}
+
+export function v3(p: Vec3): V3 {
+  return [p.x, p.y, p.z];
+}

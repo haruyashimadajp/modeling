@@ -195,6 +195,8 @@ export interface CityData {
   stats: Record<string, number>;
   /** FNV hash over all geometry and layout, for determinism checks. */
   hash: string;
+  /** Static walkability problems along the route (empty = walkable). */
+  routeIssues: { segment: number; at: Vec3; problem: string }[];
 }
 
 export function rectW(r: Rect): number {

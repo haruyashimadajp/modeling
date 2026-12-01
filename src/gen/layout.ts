@@ -157,7 +157,7 @@ export function generateLayout(seed: number): Layout {
 
   const MAX_SIDE = 15.6;
   let fillers = 0;
-  for (let guard = 0; guard < 40 && fillers < 7; guard++) {
+  for (let guard = 0; guard < 40 && fillers < 6; guard++) {
     const c = grid.largest(8); // >= 4.8 m
     if (!c) break;
     let r = cellsToRect(c);
@@ -176,16 +176,18 @@ export function generateLayout(seed: number): Layout {
     grid.block(r, gapOf());
     fillers++;
   }
-  // Annexes: low structures in the leftovers (kiosks, sheds, extensions). Keep gaps walkable.
+  // Annexes: low and mid-rise structures in the leftovers (extensions, sheds, walk-ups).
   for (let guard = 0; guard < 30; guard++) {
     const c = grid.largest(5); // >= 3 m
     if (!c) break;
     let r = cellsToRect(c);
-    if (rectW(r) > 7.2) r = { ...r, x1: r.x0 + 7.2 };
-    if (rectD(r) > 7.2) r = { ...r, z1: r.z0 + 7.2 };
-    add('annex', r, rng.int(1, 3), 0);
+    if (rectW(r) > 9.6) r = { ...r, x1: r.x0 + 9.6 };
+    if (rectD(r) > 9.6) r = { ...r, z1: r.z0 + 9.6 };
+    const big = rectW(r) * rectD(r) > 30;
+    add('annex', r, big ? rng.int(2, 6) : rng.int(1, 3), 0);
     grid.block(r, 1.2);
   }
+  growLots(towers, [courtRect, market, ...alleys, bridgeGap], rng);
   // The largest non-role filler away from the street becomes the tall tower (~80-90 m).
   let tall: Tower | null = null;
   for (const t of towers) {
@@ -214,6 +216,50 @@ export function generateLayout(seed: number): Layout {
   };
   if (rng.chance(0.5)) mirrorLayout(layout);
   return layout;
+}
+
+/**
+ * Grow filler and annex lots side by side until each side reaches its target gap (1.2-3 m) to the nearest
+ * neighbour, the footprint edge, or open space. Makes the block as packed as PLAN §3.1 asks.
+ */
+function growLots(towers: Tower[], open: Rect[], rng: Rng): void {
+  const STEP = 0.6;
+  const gaps = new Map<number, number[]>();
+  for (const t of towers) gaps.set(t.id, [0, 1, 2, 3].map(() => rng.pick([1.2, 1.2, 1.2, 1.8, 1.8, 2.4, 3.0])));
+  const overlaps = (a: Rect, b: Rect) => a.x0 < b.x1 - 1e-6 && a.x1 > b.x0 + 1e-6 && a.z0 < b.z1 - 1e-6 && a.z1 > b.z0 + 1e-6;
+  for (let iter = 0; iter < 30; iter++) {
+    let grew = false;
+    for (const t of towers) {
+      if (t.role !== 'filler' && t.role !== 'annex' && t.role !== 'tall') continue;
+      const maxSide = t.role === 'annex' ? 10.2 : 16.2;
+      const g = gaps.get(t.id)!;
+      for (let side = 0; side < 4; side++) {
+        const r = { ...t.rect };
+        if (side === 0) r.x0 -= STEP;
+        if (side === 1) r.x1 += STEP;
+        if (side === 2) r.z0 -= STEP;
+        if (side === 3) r.z1 += STEP;
+        if (r.x0 < -HALF || r.x1 > HALF || r.z0 < -HALF || r.z1 > HALF) continue;
+        if (rectW(r) > maxSide || rectD(r) > maxSide) continue;
+        // The probe is the newly added strip, inflated by this side's target gap.
+        const probe: Rect =
+          side === 0 ? { x0: r.x0 - g[0], z0: r.z0, x1: t.rect.x0, z1: r.z1 }
+          : side === 1 ? { x0: t.rect.x1, z0: r.z0, x1: r.x1 + g[1], z1: r.z1 }
+          : side === 2 ? { x0: r.x0, z0: r.z0 - g[2], x1: r.x1, z1: t.rect.z0 }
+          : { x0: r.x0, z0: t.rect.z1, x1: r.x1, z1: r.z1 + g[3] };
+        const strip: Rect =
+          side === 0 ? { x0: r.x0, z0: r.z0, x1: t.rect.x0, z1: r.z1 }
+          : side === 1 ? { x0: t.rect.x1, z0: r.z0, x1: r.x1, z1: r.z1 }
+          : side === 2 ? { x0: r.x0, z0: r.z0, x1: r.x1, z1: t.rect.z0 }
+          : { x0: r.x0, z0: t.rect.z1, x1: r.x1, z1: r.z1 };
+        if (open.some((o) => overlaps(strip, o))) continue;
+        if (towers.some((o) => o !== t && overlaps(probe, { x0: o.rect.x0, z0: o.rect.z0, x1: o.rect.x1, z1: o.rect.z1 }))) continue;
+        t.rect = r;
+        grew = true;
+      }
+    }
+    if (!grew) break;
+  }
 }
 
 function mirrorRect(r: Rect): Rect {

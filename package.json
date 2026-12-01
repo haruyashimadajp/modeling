@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "shoot": "node tools/shoot.mjs"
+    "shoot": "node tools/shoot.mjs",
+    "test:gen": "tsx tools/test-gen.ts"
   },
   "dependencies": {
     "three": "0.187.0",
@@ -18,6 +19,7 @@
   "devDependencies": {
     "@fontsource/noto-sans-jp": "5.3.1",
     "@fontsource/noto-serif-jp": "5.3.1",
+    "@types/node": "22.20.7",
     "@types/three": "0.187.0",
     "tsx": "4.23.15",
     "typescript": "7.0.2",

@@ -1,0 +1,827 @@
+// Phase 1 blockout geometry: emits everything layout/massing/circulation describe as grey-box geometry
+// (merged chunks + collider soup + light list). Later phases replace the flat walls with the facade
+// generator (Phase 3), sign blanks with SDF neon (Phase 4), and enrich the collapse (Phase 6).
+
+import { Rng, hash3f } from './rng';
+import type { MeshBuilder, ColliderBuilder, V3 } from './builder';
+import type { Circulation, Layout, Light, Rect, Tower, Walkway } from './types';
+import { BAY, FLOOR_H, HALF, MAT, rectW, rectD } from './types';
+import { CORE, coreFrame } from './circulation';
+
+export interface BlockoutOut {
+  lights: Light[];
+  water: number[];
+}
+
+type Opening = { u0: number; u1: number; y0: number; y1: number };
+
+const WALL_SEG = { segU: BAY, segV: FLOOR_H };
+
+/** Subtract b from a; returns up to 4 non-overlapping rects. */
+export function subtractRect(a: Rect, b: Rect): Rect[] {
+  if (b.x0 >= a.x1 || b.x1 <= a.x0 || b.z0 >= a.z1 || b.z1 <= a.z0) return [a];
+  const out: Rect[] = [];
+  if (b.z0 > a.z0) out.push({ x0: a.x0, z0: a.z0, x1: a.x1, z1: b.z0 });
+  if (b.z1 < a.z1) out.push({ x0: a.x0, z0: b.z1, x1: a.x1, z1: a.z1 });
+  const z0 = Math.max(a.z0, b.z0);
+  const z1 = Math.min(a.z1, b.z1);
+  if (b.x0 > a.x0) out.push({ x0: a.x0, z0, x1: b.x0, z1 });
+  if (b.x1 < a.x1) out.push({ x0: b.x1, z0, x1: a.x1, z1 });
+  return out.filter((r) => rectW(r) > 1e-3 && rectD(r) > 1e-3);
+}
+
+/** Interval [a0,a1] minus a list of intervals. */
+function subtractIntervals(a0: number, a1: number, cuts: [number, number][]): [number, number][] {
+  let parts: [number, number][] = [[a0, a1]];
+  for (const [c0, c1] of cuts) {
+    const next: [number, number][] = [];
+    for (const [p0, p1] of parts) {
+      if (c1 <= p0 || c0 >= p1) {
+        next.push([p0, p1]);
+        continue;
+      }
+      if (c0 > p0) next.push([p0, c0]);
+      if (c1 < p1) next.push([c1, p1]);
+    }
+    parts = next;
+  }
+  return parts.filter(([p0, p1]) => p1 - p0 > 1e-3);
+}
+
+export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder, cb: ColliderBuilder): BlockoutOut {
+  const rng = Rng.forStage(layout.seed, 'blockout');
+  const lights: Light[] = [];
+  const water: number[] = [];
+  const S = layout.towers[layout.stairId];
+  const R = layout.towers[layout.rooftopId];
+  const C = layout.towers[layout.collapseId];
+  const core = circ.core;
+  const fr = coreFrame(core);
+  const coreTop = S.height + FLOOR_H;
+
+  const solid = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, mat: number, skip?: string[], seg = WALL_SEG) => {
+    mb.box(x0, y0, z0, x1, y1, z1, mat, { ...seg, skip });
+    cb.box(x0, y0, z0, x1, y1, z1);
+  };
+
+  /** Wall box (axis-aligned) with rectangular openings. along = 'z' means the wall runs along z. */
+  const wall = (
+    x0: number, z0: number, x1: number, z1: number, y0: number, y1: number,
+    along: 'x' | 'z', openings: Opening[], mat: number,
+  ) => {
+    const a0 = along === 'z' ? z0 : x0;
+    const a1 = along === 'z' ? z1 : x1;
+    const brk = new Set<number>([a0, a1]);
+    for (const o of openings) {
+      brk.add(Math.min(a1, Math.max(a0, o.u0)));
+      brk.add(Math.min(a1, Math.max(a0, o.u1)));
+    }
+    const bs = [...brk].sort((p, q) => p - q);
+    for (let i = 0; i + 1 < bs.length; i++) {
+      const s0 = bs[i];
+      const s1 = bs[i + 1];
+      if (s1 - s0 < 1e-3) continue;
+      const mid = (s0 + s1) / 2;
+      const cuts = openings.filter((o) => o.u0 <= mid && o.u1 >= mid).map((o) => [o.y0, o.y1] as [number, number]);
+      for (const [p0, p1] of subtractIntervals(y0, y1, cuts)) {
+        if (along === 'z') solid(x0, p0, s0, x1, p1, s1, mat);
+        else solid(s0, p0, z0, s1, p1, z1, mat);
+      }
+    }
+  };
+
+  // ---------------------------------------------------------------------------------------------
+  // Ground
+  const pool = layout.courtyard.pool;
+  const court = layout.courtyard;
+  const isOpenPaved = (x: number, z: number) =>
+    (x >= layout.market.x0 && x <= layout.market.x1 && z >= layout.market.z0 && z <= layout.market.z1) ||
+    (x >= court.rect.x0 && x <= court.rect.x1 && z >= court.rect.z0 && z <= court.rect.z1);
+  const insideTower = (x: number, z: number) =>
+    layout.towers.some((t) => x > t.rect.x0 + 0.05 && x < t.rect.x1 - 0.05 && z > t.rect.z0 + 0.05 && z < t.rect.z1 - 0.05);
+  const groundRects = subtractRect({ x0: -HALF, z0: -HALF, x1: HALF, z1: HALF }, pool);
+  for (const g of groundRects) {
+    const nx = Math.max(1, Math.round(rectW(g) / BAY));
+    const nz = Math.max(1, Math.round(rectD(g) / BAY));
+    for (let j = 0; j < nz; j++) {
+      for (let i = 0; i < nx; i++) {
+        const x0 = g.x0 + (rectW(g) * i) / nx;
+        const x1 = g.x0 + (rectW(g) * (i + 1)) / nx;
+        const z0 = g.z0 + (rectD(g) * j) / nz;
+        const z1 = g.z0 + (rectD(g) * (j + 1)) / nz;
+        const cx = (x0 + x1) / 2;
+        const cz = (z0 + z1) / 2;
+        if (insideTower(cx, cz)) continue;
+        mb.rawQuad([x0, 0, z1], [x1, 0, z1], [x1, 0, z0], [x0, 0, z0], [0, 1, 0], isOpenPaved(cx, cz) ? MAT.PAVING : MAT.ASPHALT);
+      }
+    }
+    cb.quad([g.x0, 0, g.z1], [g.x1, 0, g.z1], [g.x1, 0, g.z0], [g.x0, 0, g.z0]);
+  }
+  // Street (south), sidewalks with curbs, and the outer ground out into the fog.
+  const st = layout.street;
+  const curbH = 0.12;
+  for (let x = st.x0; x < st.x1 - 1e-3; x += 2.4) {
+    // near sidewalk z in [HALF, HALF+2.4], road, far sidewalk.
+    mb.box(x, 0, HALF, x + 2.4, curbH, HALF + 2.4, MAT.PAVING, { skip: ['ny', 'nz', 'px', 'nx'], segU: 1.2 });
+    mb.box(x, 0, st.z1 - 2.4, x + 2.4, curbH, st.z1, MAT.PAVING, { skip: ['ny', 'pz', 'px', 'nx'], segU: 1.2 });
+    for (let z = HALF + 2.4; z < st.z1 - 2.4 - 1e-3; z += 1.2)
+      mb.rawQuad([x, 0, z + 1.2], [x + 2.4, 0, z + 1.2], [x + 2.4, 0, z], [x, 0, z], [0, 1, 0], MAT.ASPHALT);
+  }
+  cb.box(st.x0, 0, HALF, st.x1, curbH, HALF + 2.4);
+  cb.box(st.x0, 0, st.z1 - 2.4, st.x1, curbH, st.z1);
+  cb.quad([st.x0, 0, st.z1], [st.x1, 0, st.z1], [st.x1, 0, st.z0], [st.x0, 0, st.z0]);
+  const OUT = 160;
+  const outer: Rect[] = [
+    { x0: -OUT, z0: -OUT, x1: OUT, z1: -HALF },
+    { x0: -OUT, z0: -HALF, x1: -HALF, z1: HALF },
+    { x0: HALF, z0: -HALF, x1: OUT, z1: HALF },
+    { x0: -OUT, z0: HALF, x1: st.x0, z1: st.z1 },
+    { x0: st.x1, z0: HALF, x1: OUT, z1: st.z1 },
+    { x0: -OUT, z0: st.z1, x1: OUT, z1: OUT },
+  ];
+  for (const o of outer) mb.face([(o.x0 + o.x1) / 2, 0, (o.z0 + o.z1) / 2], [1, 0, 0], [0, 0, -1], rectW(o) / 2, rectD(o) / 2, [0, 1, 0], MAT.ASPHALT, { segU: 8, segV: 8, alive: 0.6 });
+  // Invisible boundary so the player stays in the block and on the near side of the street.
+  const B = HALF + 3;
+  cb.box(-B - 1, -1, -B - 1, B + 1, 6, -B);
+  cb.box(-B - 1, -1, -B, -B, 6, st.z1 - 1.5);
+  cb.box(B, -1, -B, B + 1, 6, st.z1 - 1.5);
+  cb.box(-B - 1, -1, st.z1 - 1.5, B + 1, 6, st.z1 - 0.5);
+
+  // ---------------------------------------------------------------------------------------------
+  // Sunken flooded courtyard
+  const fy = court.floorY;
+  mb.face([(pool.x0 + pool.x1) / 2, fy, (pool.z0 + pool.z1) / 2], [1, 0, 0], [0, 0, -1], rectW(pool) / 2, rectD(pool) / 2, [0, 1, 0], MAT.TILE, { segU: BAY, segV: BAY });
+  cb.quad([pool.x0, fy, pool.z1], [pool.x1, fy, pool.z1], [pool.x1, fy, pool.z0], [pool.x0, fy, pool.z0]);
+  // Pool walls (faces looking into the pool).
+  mb.face([(pool.x0 + pool.x1) / 2, fy / 2, pool.z0], [1, 0, 0], [0, 1, 0], rectW(pool) / 2, -fy / 2, [0, 0, 1], MAT.TILE, { segU: BAY });
+  mb.face([(pool.x0 + pool.x1) / 2, fy / 2, pool.z1], [-1, 0, 0], [0, 1, 0], rectW(pool) / 2, -fy / 2, [0, 0, -1], MAT.TILE, { segU: BAY });
+  mb.face([pool.x0, fy / 2, (pool.z0 + pool.z1) / 2], [0, 0, -1], [0, 1, 0], rectD(pool) / 2, -fy / 2, [1, 0, 0], MAT.TILE, { segU: BAY });
+  mb.face([pool.x1, fy / 2, (pool.z0 + pool.z1) / 2], [0, 0, 1], [0, 1, 0], rectD(pool) / 2, -fy / 2, [-1, 0, 0], MAT.TILE, { segU: BAY });
+  cb.quad([pool.x0, fy, pool.z0], [pool.x1, fy, pool.z0], [pool.x1, 0, pool.z0], [pool.x0, 0, pool.z0]);
+  cb.quad([pool.x1, fy, pool.z1], [pool.x0, fy, pool.z1], [pool.x0, 0, pool.z1], [pool.x1, 0, pool.z1]);
+  cb.quad([pool.x0, fy, pool.z1], [pool.x0, fy, pool.z0], [pool.x0, 0, pool.z0], [pool.x0, 0, pool.z1]);
+  cb.quad([pool.x1, fy, pool.z0], [pool.x1, fy, pool.z1], [pool.x1, 0, pool.z1], [pool.x1, 0, pool.z0]);
+  // Steps down from the market side.
+  const mcx = (layout.market.x0 + layout.market.x1) / 2;
+  const stepW = 3.6;
+  const sx0 = Math.max(pool.x0, Math.min(pool.x1 - stepW, mcx - stepW / 2));
+  const nSteps = 6;
+  const rise = -fy / nSteps;
+  for (let i = 0; i < nSteps - 1; i++) {
+    const top = -rise * (i + 1);
+    mb.box(sx0, fy, pool.z1 - 0.3 * (i + 1), sx0 + stepW, top, pool.z1 - 0.3 * i, MAT.CONCRETE_DARK, { skip: ['ny'], segU: 1.2 });
+  }
+  cb.beam([sx0 + stepW / 2, -0.05, pool.z1 + 0.15], [sx0 + stepW / 2, fy - 0.05, pool.z1 - 0.3 * nSteps + 0.15], stepW, 0.1);
+  water.push(pool.x0, pool.z0, pool.x1, pool.z1, court.waterY);
+
+  // ---------------------------------------------------------------------------------------------
+  // Towers
+  for (const t of layout.towers) {
+    if (t === C) continue;
+    buildTowerShell(t, t === S ? core.rect : null);
+  }
+  buildCollapse(C);
+
+  function buildTowerShell(t: Tower, exclude: Rect | null): void {
+    const mat = t.role === 'annex' ? MAT.PLASTER : (t.id % 3 === 0 ? MAT.CONCRETE_DARK : MAT.CONCRETE);
+    for (let ti = 0; ti < t.tiers.length; ti++) {
+      const tier = t.tiers[ti];
+      const pieces = exclude ? subtractRect(tier.rect, exclude) : [tier.rect];
+      for (const p of pieces) solid(p.x0, tier.y0, p.z0, p.x1, tier.y1, p.z1, mat, ['ny']);
+      // Floor bands (slab edges) every floor, skipping where the stair core sits.
+      for (let y = tier.y0 + FLOOR_H; y < tier.y1 - 0.5; y += FLOOR_H) {
+        edgeBoxes(tier.rect, y - 0.27, y - 0.02, 0.1, 0, MAT.SLAB, exclude, false);
+      }
+      // Parapet / terrace edge.
+      const top = tier.y1;
+      const cuts: Rect[] = [];
+      if (exclude) cuts.push(exclude);
+      if (t === R) {
+        const b = circ.walkways.find((w) => w.kind === 'bridge' && w.route)!;
+        cuts.push({ x0: b.rect.x0, z0: R.rect.z1 - 1, x1: b.rect.x1, z1: R.rect.z1 + 1 });
+      }
+      edgeBoxes(tier.rect, top, top + t.parapet, -0.25, 0, MAT.CONCRETE_DARK, null, true, cuts);
+    }
+    roofStuff(t);
+  }
+
+  /** Boxes along the outline of r. out > 0 protrudes outward; out < 0 sits inside the outline (parapets). */
+  function edgeBoxes(r: Rect, y0: number, y1: number, out: number, _unused: number, mat: number, exclude: Rect | null, collide: boolean, cuts: Rect[] = []): void {
+    const t = Math.abs(out);
+    const all = exclude ? [exclude, ...cuts] : cuts;
+    const emit = (x0: number, z0: number, x1: number, z1: number) => {
+      mb.box(x0, y0, z0, x1, y1, z1, mat, { segU: BAY, skip: out > 0 ? [] : ['ny'] });
+      if (collide) cb.box(x0, y0, z0, x1, y1, z1);
+    };
+    const xCuts = (zLine: number) => all.filter((c) => zLine >= c.z0 - 0.3 && zLine <= c.z1 + 0.3).map((c) => [c.x0, c.x1] as [number, number]);
+    const zCuts = (xLine: number) => all.filter((c) => xLine >= c.x0 - 0.3 && xLine <= c.x1 + 0.3).map((c) => [c.z0, c.z1] as [number, number]);
+    if (out > 0) {
+      for (const [a, b] of subtractIntervals(r.x0 - t, r.x1 + t, xCuts(r.z0))) emit(a, r.z0 - t, b, r.z0);
+      for (const [a, b] of subtractIntervals(r.x0 - t, r.x1 + t, xCuts(r.z1))) emit(a, r.z1, b, r.z1 + t);
+      for (const [a, b] of subtractIntervals(r.z0, r.z1, zCuts(r.x0))) emit(r.x0 - t, a, r.x0, b);
+      for (const [a, b] of subtractIntervals(r.z0, r.z1, zCuts(r.x1))) emit(r.x1, a, r.x1 + t, b);
+    } else {
+      for (const [a, b] of subtractIntervals(r.x0, r.x1, xCuts(r.z0))) emit(a, r.z0, b, r.z0 + t);
+      for (const [a, b] of subtractIntervals(r.x0, r.x1, xCuts(r.z1))) emit(a, r.z1 - t, b, r.z1);
+      for (const [a, b] of subtractIntervals(r.z0 + t, r.z1 - t, zCuts(r.x0))) emit(r.x0, a, r.x0 + t, b);
+      for (const [a, b] of subtractIntervals(r.z0 + t, r.z1 - t, zCuts(r.x1))) emit(r.x1 - t, a, r.x1, b);
+    }
+  }
+
+  function prism(cx: number, cz: number, r: number, y0: number, y1: number, n: number, mat: number, cap = true): void {
+    for (let i = 0; i < n; i++) {
+      const a0 = (i / n) * Math.PI * 2;
+      const a1 = ((i + 1) / n) * Math.PI * 2;
+      const p0: V3 = [cx + Math.cos(a0) * r, y0, cz + Math.sin(a0) * r];
+      const p1: V3 = [cx + Math.cos(a1) * r, y0, cz + Math.sin(a1) * r];
+      const am = (a0 + a1) / 2;
+      const nrm: V3 = [Math.cos(am), 0, Math.sin(am)];
+      mb.rawQuad(p1, p0, [p0[0], y1, p0[2]], [p1[0], y1, p1[2]], nrm, mat);
+      if (cap) mb.rawQuad([cx, y1, cz], [cx, y1, cz], [p1[0], y1, p1[2]], [p0[0], y1, p0[2]], [0, 1, 0], mat);
+    }
+    cb.box(cx - r * 0.9, y0, cz - r * 0.9, cx + r * 0.9, y1, cz + r * 0.9);
+  }
+
+  function roofStuff(t: Tower): void {
+    const top = t.tiers[t.tiers.length - 1];
+    const r = top.rect;
+    const y = top.y1;
+    if (t.role === 'annex') return;
+    const tr = new Rng(layout.seed, 1000 + t.id);
+    const busy = (x: number, z: number, m: number) =>
+      (exclude(t) && x > core.rect.x0 - m && x < core.rect.x1 + m && z > core.rect.z0 - m && z < core.rect.z1 + m) ||
+      (t === R && Math.abs(x - (fr.bridgeX[0] + fr.bridgeX[1]) / 2) < 2.2 + m && z > R.rect.z1 - 5 - m) ||
+      nearRoute(x, y, z, m + 1.0);
+    // Stair hut (except on the stair tower, whose core rises above the roof).
+    if (t !== S && rectW(r) > 6 && rectD(r) > 6) {
+      const hx = tr.chance(0.5) ? r.x0 + 0.6 : r.x1 - 3.4;
+      const hz = tr.chance(0.5) ? r.z0 + 0.6 : r.z1 - 3.0;
+      if (!busy(hx + 1.4, hz + 1.2, 1.5)) solid(hx, y, hz, hx + 2.8, y + 2.6, hz + 2.4, MAT.CONCRETE_DARK, ['ny']);
+    }
+    // Water tanks on stilts.
+    const tanks = tr.int(0, rectW(r) * rectD(r) > 90 ? 2 : 1);
+    for (let i = 0; i < tanks; i++) {
+      const cx = tr.range(r.x0 + 1.8, r.x1 - 1.8);
+      const cz = tr.range(r.z0 + 1.8, r.z1 - 1.8);
+      if (busy(cx, cz, 1.6)) continue;
+      const rad = tr.range(0.9, 1.4);
+      const legs = 1.6;
+      for (const [dx, dz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        mb.beam([cx + dx * rad * 0.7, y, cz + dz * rad * 0.7], [cx + dx * rad * 0.7, y + legs, cz + dz * rad * 0.7], 0.12, 0.12, MAT.RUST);
+      }
+      mb.box(cx - rad, y + legs - 0.1, cz - rad, cx + rad, y + legs, cz + rad, MAT.RUST);
+      // One collapsed tank on dead roofs: tilted.
+      if (t.dead > 0.3 && tr.chance(0.35)) {
+        mb.obox([cx, y + rad * 0.8, cz], [0.94, 0.34, 0], [-0.34, 0.94, 0], [0, 0, 1], rad, rad * 0.8, rad, MAT.RUST);
+      } else prism(cx, cz, rad, y + legs, y + legs + tr.range(1.6, 2.4), 10, MAT.RUST);
+    }
+    // Antenna forest (denser on dead roofs).
+    const ants = Math.round(tr.range(2, 5) + t.dead * 10);
+    for (let i = 0; i < ants; i++) {
+      const ax = tr.range(r.x0 + 0.5, r.x1 - 0.5);
+      const az = tr.range(r.z0 + 0.5, r.z1 - 0.5);
+      if (busy(ax, az, 0.5)) continue;
+      const h = tr.range(2.5, 9);
+      const bend = t.dead > 0.3 && tr.chance(0.4);
+      const mid: V3 = [ax, y + h * 0.6, az];
+      const tip: V3 = bend ? [ax + tr.range(-1.5, 1.5), y + h * 0.75, az + tr.range(-1.5, 1.5)] : [ax, y + h, az];
+      mb.beam([ax, y, az], mid, 0.07, 0.07, MAT.METAL);
+      mb.beam(mid, tip, 0.05, 0.05, MAT.METAL);
+      if (tr.chance(0.5)) mb.beam([ax - 0.6, y + h * 0.5, az], [ax + 0.6, y + h * 0.5, az], 0.04, 0.04, MAT.METAL);
+      if (tr.chance(0.3)) mb.beam([ax, y + h * 0.4, az - 0.5], [ax, y + h * 0.4, az + 0.5], 0.04, 0.04, MAT.METAL);
+    }
+    // AC / plant boxes.
+    const boxes = tr.int(1, 4);
+    for (let i = 0; i < boxes; i++) {
+      const bx = tr.range(r.x0 + 1, r.x1 - 2);
+      const bz = tr.range(r.z0 + 1, r.z1 - 2);
+      if (busy(bx + 0.5, bz + 0.5, 1)) continue;
+      solid(bx, y, bz, bx + tr.range(0.8, 1.6), y + tr.range(0.6, 1.2), bz + tr.range(0.6, 1.2), MAT.METAL, ['ny'], { segU: 9, segV: 9 });
+    }
+  }
+
+  /** Is (x, z) within d of a route segment at about height y? Keeps clutter off the guaranteed path. */
+  function nearRoute(x: number, y: number, z: number, d: number): boolean {
+    const rt = circ.route;
+    for (let i = 0; i + 1 < rt.length; i++) {
+      const a = rt[i];
+      const b = rt[i + 1];
+      if (Math.abs(a.y - y) > 1.5 && Math.abs(b.y - y) > 1.5) continue;
+      const vx = b.x - a.x;
+      const vz = b.z - a.z;
+      const l2 = vx * vx + vz * vz;
+      const tt = l2 > 0 ? Math.max(0, Math.min(1, ((x - a.x) * vx + (z - a.z) * vz) / l2)) : 0;
+      if (Math.hypot(a.x + vx * tt - x, a.z + vz * tt - z) < d) return true;
+    }
+    return false;
+  }
+
+  function exclude(t: Tower): boolean {
+    return t === S;
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Collapsed tower: cross-section of slabs, columns, partitions; rubble cone in the courtyard.
+  function buildCollapse(t: Tower): void {
+    const info = t.collapse!;
+    const r = t.rect;
+    const W = info.face === 'W';
+    const depth = rectW(r);
+    // x for a depth d measured from the lost face.
+    const X = (d: number) => (W ? r.x0 + d : r.x1 - d);
+    const xr = (d0: number, d1: number): [number, number] => (W ? [X(d0), X(d1)] : [X(d1), X(d0)]);
+    const tr = new Rng(layout.seed, 2000 + t.id);
+    const segs = Math.max(2, Math.round(rectD(r) / BAY));
+    const segLen = rectD(r) / segs;
+    const lossAt = (f: number, s: number) => {
+      const l = info.loss[Math.min(f, info.loss.length - 1)];
+      if (!Number.isFinite(l)) return Infinity;
+      return Math.min(depth - 1.2, Math.max(0, l + (hash3f(t.id, f, s) - 0.4) * 2.4));
+    };
+    const wallT = 0.3;
+    const mat = MAT.CONCRETE_DARK;
+    for (let f = 0; f < t.floors; f++) {
+      const y0 = f * FLOOR_H;
+      const y1 = y0 + FLOOR_H;
+      const gone = f > info.intactFloors;
+      // Slab at the bottom of storey f (f = 0: ground slab), segment by segment with a ragged edge.
+      for (let s = 0; s < segs; s++) {
+        const z0 = r.z0 + s * segLen;
+        const z1 = z0 + segLen;
+        const l = lossAt(f, s);
+        if (!Number.isFinite(l)) {
+          // Stumps of the slab at the back wall.
+          if (f <= info.intactFloors + 2 && hash3f(t.id, f, s + 50) < 0.5) {
+            const [a, b] = xr(depth - tr.range(0.4, 1.4), depth);
+            solid(a, y0 - 0.3, z0, b, y0, z1, MAT.SLAB, [], { segU: BAY, segV: 9 });
+          }
+          continue;
+        }
+        const [a, b] = xr(l, depth);
+        if (f > 0) solid(a, y0 - 0.3, z0, b, y0, z1, MAT.SLAB, [], { segU: BAY, segV: 9 });
+        else solid(a, -0.02, z0, b, 0.0, z1, MAT.SLAB, ['ny'], { segU: BAY, segV: 9 });
+        // Some slab tips hang down where they broke.
+        if (f > 1 && hash3f(t.id, f, s + 99) < 0.25 && l > 1) {
+          const ang = tr.range(0.35, 0.8) * (W ? 1 : -1);
+          const len = tr.range(0.8, 1.8);
+          const ca = Math.cos(ang);
+          const sa = Math.sin(ang);
+          const ex = X(l);
+          const dir: V3 = [W ? -ca : ca, -Math.abs(sa), 0];
+          mb.obox([ex + dir[0] * len * 0.5, y0 - 0.15 + dir[1] * len * 0.5, (z0 + z1) / 2], dir, [-dir[1] * (W ? -1 : 1), Math.abs(dir[0]), 0], [0, 0, 1], len / 2, 0.15, segLen / 2 - 0.02, MAT.SLAB);
+        }
+      }
+      if (gone) {
+        // Above the intact floors only broken column stumps and a ragged piece of back wall remain.
+        if (f <= info.intactFloors + 2) {
+          const h = tr.range(0.5, 2.2);
+          const [a, b] = xr(depth - wallT, depth);
+          const zz = tr.range(r.z0, r.z1 - 3);
+          solid(a, y0, zz, b, y0 + h, zz + tr.range(1.2, 3.6), mat);
+        }
+        continue;
+      }
+      // Back wall, full storey.
+      {
+        const [a, b] = xr(depth - wallT, depth);
+        solid(a, y0, r.z0, b, y1, r.z1, mat, ['ny']);
+      }
+      // Side walls: cut back past the deeper of the two slab losses (ragged per storey).
+      const lw = Math.min(depth - 0.6, Math.max(lossAt(f, 0), lossAt(f + 1, 0), lossAt(f, segs - 1), lossAt(f + 1, segs - 1)) + tr.range(-0.6, 0.6));
+      if (Number.isFinite(lw)) {
+        const [a, b] = xr(Math.max(0, lw), depth - wallT);
+        solid(a, y0, r.z0, b, y1, r.z0 + wallT, mat, ['ny']);
+        solid(a, y0, r.z1 - wallT, b, y1, r.z1, mat, ['ny']);
+      }
+      // Columns on a 3.6 m grid; broken where the slab above is gone.
+      for (let cd = 1.8; cd < depth - 0.6; cd += 3.6) {
+        for (let cz = r.z0 + 1.8; cz < r.z1 - 0.6; cz += 3.6) {
+          const s = Math.min(segs - 1, Math.floor((cz - r.z0) / segLen));
+          if (cd < lossAt(f, s)) continue;
+          const above = lossAt(f + 1, s);
+          const h = cd >= above ? FLOOR_H - 0.3 : tr.range(0.4, 1.8);
+          const cx = X(cd);
+          solid(cx - 0.2, y0, cz - 0.2, cx + 0.2, y0 + h, cz + 0.2, mat, ['ny'], { segU: 9, segV: 9 });
+          if (cd < above) {
+            // Rebar sticking out of the broken column top.
+            for (let k = 0; k < 4; k++) {
+              const ox = (k % 2 ? 0.12 : -0.12);
+              const oz = (k < 2 ? 0.12 : -0.12);
+              mb.beam([cx + ox, y0 + h, cz + oz], [cx + ox + tr.range(-0.25, 0.25), y0 + h + tr.range(0.3, 0.8), cz + oz + tr.range(-0.25, 0.25)], 0.025, 0.025, MAT.RUST);
+            }
+          }
+        }
+      }
+      // Interior partitions (room cross-sections), partial height.
+      for (let pz = r.z0 + tr.range(2.4, 4.2); pz < r.z1 - 1.8; pz += tr.range(3.0, 4.8)) {
+        const s = Math.min(segs - 1, Math.floor((pz - r.z0) / segLen));
+        const l = Math.max(lossAt(f, s), lossAt(f + 1, s));
+        if (!Number.isFinite(l) || l > depth - 2) continue;
+        const [a, b] = xr(l + tr.range(0, 1.2), depth - wallT);
+        const h = tr.chance(0.7) ? FLOOR_H - 0.3 : tr.range(0.8, 2.2);
+        solid(a, y0, pz, b, y0 + h, pz + 0.12, MAT.PLASTER, ['ny']);
+      }
+    }
+    // Roof slab remnant on the last intact floor is the slab of floor intact+1 (handled above as stumps).
+    // Rubble cone spilling into the courtyard.
+    const faceX = X(0);
+    const out = W ? -1 : 1;
+    const H = tr.range(2.2, 3.0);
+    const Rr = tr.range(3.6, 4.8);
+    const ccz = tr.range(r.z0 + 3, r.z1 - 3);
+    const cell = 0.6;
+    const baseY = (x: number, z: number) => (x > pool.x0 && x < pool.x1 && z > pool.z0 && z < pool.z1 ? fy : 0);
+    const hAt = (x: number, z: number) => {
+      // Elongated along the face, leaning against it.
+      const dx = (x - faceX) * out * -1; // positive inside the tower
+      const dz = (z - ccz) / 1.6;
+      const rr = Math.hypot(Math.max(0, -dx) * 1.0 + Math.max(0, dx) * 0.6, dz);
+      const n = (hash3f(Math.round(x / cell), Math.round(z / cell), 77) - 0.5) * 0.5;
+      return H * Math.max(0, 1 - rr / Rr) ** 1.3 + n * Math.min(1, H * (1 - rr / Rr));
+    };
+    const gx0 = faceX - Rr * 1.1;
+    const gx1 = faceX + Rr * 1.1;
+    for (let z = ccz - Rr * 1.7; z < ccz + Rr * 1.7; z += cell) {
+      for (let x = gx0; x < gx1; x += cell) {
+        const ys = [hAt(x, z), hAt(x + cell, z), hAt(x + cell, z + cell), hAt(x, z + cell)].map((h, i) => {
+          const px = x + (i === 1 || i === 2 ? cell : 0);
+          const pz = z + (i >= 2 ? cell : 0);
+          return Math.max(baseY(px, pz) - 0.05, baseY(px, pz) + h - 0.05);
+        });
+        const cxm = x + cell / 2;
+        const czm = z + cell / 2;
+        if (Math.max(...ys) - baseY(cxm, czm) < 0.05) continue;
+        if (Math.abs(czm) > HALF + 2 || (layout.towers.some((o) => o !== t && cxm > o.rect.x0 && cxm < o.rect.x1 && czm > o.rect.z0 && czm < o.rect.z1))) continue;
+        const p0: V3 = [x, ys[3], z + cell];
+        const p1: V3 = [x + cell, ys[2], z + cell];
+        const p2: V3 = [x + cell, ys[1], z];
+        const p3: V3 = [x, ys[0], z];
+        const ux = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+        const uz = [p3[0] - p0[0], p3[1] - p0[1], p3[2] - p0[2]];
+        const n: V3 = [ux[1] * uz[2] - ux[2] * uz[1], ux[2] * uz[0] - ux[0] * uz[2], ux[0] * uz[1] - ux[1] * uz[0]];
+        const nl = Math.hypot(n[0], n[1], n[2]) || 1;
+        mb.rawQuad(p0, p1, p2, p3, [n[0] / nl, n[1] / nl, n[2] / nl], MAT.RUBBLE);
+        cb.quad(p0, p1, p2, p3);
+      }
+    }
+    // Chunks of slab and debris on and around the cone.
+    for (let i = 0; i < 26; i++) {
+      const ang = tr.range(0, Math.PI * 2);
+      const rad = tr.range(0, Rr * 1.1);
+      const x = faceX + Math.cos(ang) * rad * (Math.cos(ang) * out > 0 ? 1 : 0.4);
+      const z = ccz + Math.sin(ang) * rad * 1.5;
+      if (Math.abs(z) > HALF) continue;
+      const y = baseY(x, z) + Math.max(0, hAt(x, z)) - 0.1;
+      const s = tr.range(0.3, 1.4);
+      const a = tr.range(0, Math.PI);
+      const tilt = tr.range(-0.6, 0.6);
+      const ax: V3 = [Math.cos(a) * Math.cos(tilt), Math.sin(tilt), Math.sin(a) * Math.cos(tilt)];
+      const up: V3 = [-Math.sin(tilt) * Math.cos(a), Math.cos(tilt), -Math.sin(tilt) * Math.sin(a)];
+      const dz: V3 = [ax[1] * up[2] - ax[2] * up[1], ax[2] * up[0] - ax[0] * up[2], ax[0] * up[1] - ax[1] * up[0]];
+      mb.obox([x, y, z], ax, up, dz, s, tr.range(0.08, 0.2), s * tr.range(0.4, 1), tr.chance(0.7) ? MAT.SLAB : MAT.RUBBLE);
+    }
+    // Loose cables hanging from the slab edges.
+    for (let f = 2; f <= info.intactFloors; f += 2) {
+      const s = tr.int(0, segs - 1);
+      const l = lossAt(f, s);
+      if (!Number.isFinite(l)) continue;
+      const z = r.z0 + (s + 0.5) * segLen;
+      const x = X(l);
+      mb.beam([x, f * FLOOR_H - 0.3, z], [x + tr.range(-0.3, 0.3), f * FLOOR_H - tr.range(2, 5), z + tr.range(-0.5, 0.5)], 0.03, 0.03, MAT.METAL);
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Stair core
+  {
+    const cr = core.rect;
+    const doorE = core.doorFace === 'E';
+    const wt = core.wall;
+    const openingsDoor: Opening[] = [
+      { u0: fr.doorZ[0], u1: fr.doorZ[1], y0: 0, y1: CORE.doorH },
+      { u0: fr.doorZ[0], u1: fr.doorZ[1], y0: core.catwalkFloor * FLOOR_H, y1: core.catwalkFloor * FLOOR_H + CORE.doorH },
+    ];
+    for (let f = 0; f < S.floors; f++) {
+      const ym = f * FLOOR_H + 1.5;
+      openingsDoor.push({ u0: fr.zMid + 0.15, u1: fr.inner.z1 - 0.15, y0: ym + 0.9, y1: ym + 2.1 });
+    }
+    const openingsInner: Opening[] = [{ u0: fr.doorZ[0], u1: fr.doorZ[1], y0: S.height, y1: S.height + CORE.doorH }];
+    const cxm = (cr.x0 + cr.x1) / 2;
+    const openingsN: Opening[] = [{ u0: fr.bridgeX[0], u1: fr.bridgeX[1], y0: core.bridgeFloor * FLOOR_H, y1: core.bridgeFloor * FLOOR_H + CORE.doorH }];
+    for (let f = 1; f < S.floors; f++) {
+      if (f === core.bridgeFloor) continue;
+      openingsN.push({ u0: cxm - 0.45, u1: cxm + 0.45, y0: f * FLOOR_H + 1.0, y1: f * FLOOR_H + 1.9 });
+    }
+    // door-face wall, inner wall, north wall, south wall
+    if (doorE) {
+      wall(cr.x1 - wt, cr.z0, cr.x1, cr.z1, 0, coreTop, 'z', openingsDoor, MAT.CONCRETE);
+      wall(cr.x0, cr.z0, cr.x0 + wt, cr.z1, 0, coreTop, 'z', openingsInner, MAT.CONCRETE);
+    } else {
+      wall(cr.x0, cr.z0, cr.x0 + wt, cr.z1, 0, coreTop, 'z', openingsDoor, MAT.CONCRETE);
+      wall(cr.x1 - wt, cr.z0, cr.x1, cr.z1, 0, coreTop, 'z', openingsInner, MAT.CONCRETE);
+    }
+    wall(cr.x0 + wt, cr.z0, cr.x1 - wt, cr.z0 + wt, 0, coreTop, 'x', openingsN, MAT.CONCRETE);
+    wall(cr.x0 + wt, cr.z1 - wt, cr.x1 - wt, cr.z1, 0, coreTop, 'x', [], MAT.CONCRETE);
+    solid(cr.x0 - 0.1, coreTop, cr.z0 - 0.1, cr.x1 + 0.1, coreTop + 0.25, cr.z1 + 0.1, MAT.SLAB, [], { segU: 9, segV: 9 });
+    const inn = fr.inner;
+    const r = 1.5 / CORE.risers;
+    const t = CORE.tread;
+    // Ground floor slab of the core.
+    solid(inn.x0, -0.1, inn.z0, inn.x1, 0, inn.z1, MAT.TILE, ['ny'], { segU: BAY, segV: BAY });
+    for (let f = 0; f <= core.topFloor; f++) {
+      const y = f * FLOOR_H;
+      if (f > 0) solid(inn.x0, y - 0.2, inn.z0, inn.x1, y, fr.zLand, MAT.TILE, [], { segU: BAY, segV: BAY });
+      if (f === core.topFloor) break;
+      const ym = y + 1.5;
+      solid(inn.x0, ym - 0.2, fr.zMid, inn.x1, ym, inn.z1, MAT.TILE, [], { segU: BAY, segV: BAY });
+      // Flights: steps + inclined soffit slab. Collision uses ramps through the tread midpoints.
+      const [a0, a1] = fr.lane1;
+      const [b0, b1] = fr.lane2;
+      for (let i = 0; i < CORE.risers; i++) {
+        mb.box(a0, y + i * r - 0.05, fr.zLand + i * t, a1, y + (i + 1) * r, fr.zLand + (i + 1) * t, MAT.CONCRETE, { skip: ['ny'] });
+        mb.box(b0, ym + i * r - 0.05, fr.zMid - (i + 1) * t, b1, ym + (i + 1) * r, fr.zMid - i * t, MAT.CONCRETE, { skip: ['ny'] });
+      }
+      mb.beam([(a0 + a1) / 2, y - 0.12, fr.zLand], [(a0 + a1) / 2, ym - 0.12, fr.zMid], a1 - a0, 0.16, MAT.CONCRETE_DARK);
+      mb.beam([(b0 + b1) / 2, ym - 0.12, fr.zMid], [(b0 + b1) / 2, y + FLOOR_H - 0.12, fr.zLand], b1 - b0, 0.16, MAT.CONCRETE_DARK);
+      cb.beam([(a0 + a1) / 2, y - 0.05, fr.zLand - t / 2], [(a0 + a1) / 2, ym - 0.05, fr.zMid - t / 2], a1 - a0, 0.1);
+      cb.beam([(b0 + b1) / 2, ym - 0.05, fr.zMid + t / 2], [(b0 + b1) / 2, y + FLOOR_H - 0.05, fr.zLand + t / 2], b1 - b0, 0.1);
+      // Top treads (between the ramp ends and the landings).
+      cb.box(a0, ym - 0.1, fr.zMid - t / 2 - 0.02, a1, ym, fr.zMid + 0.02);
+      cb.box(b0, y + FLOOR_H - 0.1, fr.zLand - 0.02, b1, y + FLOOR_H, fr.zLand + t / 2 + 0.02);
+      // Railings along the well.
+      const wa = doorE ? a1 : a0; // well-side edge of lane 1
+      const wb = doorE ? b0 : b1;
+      const railH = 1.0;
+      mb.beam([wa, y + railH, fr.zLand], [wa, ym + railH, fr.zMid], 0.05, 0.05, MAT.METAL);
+      mb.beam([wb, ym + railH, fr.zMid], [wb, y + FLOOR_H + railH, fr.zLand], 0.05, 0.05, MAT.METAL);
+      for (let k = 0; k <= 3; k++) {
+        const z = fr.zLand + ((fr.zMid - fr.zLand) * k) / 3;
+        const yy = y + (1.5 * k) / 3;
+        mb.beam([wa, yy, z], [wa, yy + railH, z], 0.04, 0.04, MAT.METAL);
+        mb.beam([wb, ym + 1.5 - (1.5 * k) / 3, z], [wb, ym + 1.5 - (1.5 * k) / 3 + railH, z], 0.04, 0.04, MAT.METAL);
+      }
+      mb.beam([wa, ym + railH, fr.zMid], [wb, ym + railH, fr.zMid], 0.05, 0.05, MAT.METAL);
+      cb.beam([wa, y + 0.5, fr.zLand], [wa, ym + 0.5, fr.zMid], 0.06, railH + 0.2);
+      cb.beam([wb, ym + 0.5, fr.zMid], [wb, y + FLOOR_H + 0.5, fr.zLand], 0.06, railH + 0.2);
+      // Fluorescent tubes: one over each floor landing and each mid landing; some are dead.
+      const tubeX0 = inn.x0 + 0.5;
+      const tubeX1 = inn.x1 - 0.5;
+      const landZ = (inn.z0 + fr.zLand) / 2;
+      const midZ = (fr.zMid + inn.z1) / 2;
+      for (const [ty, tz, k] of [[y + 2.62, landZ, 0], [ym + 2.62, midZ, 1]] as [number, number, number][]) {
+        const dead = hash3f(layout.seed, f * 2 + k, 31) < 0.15;
+        mb.box(tubeX0, ty, tz - 0.05, tubeX1, ty + 0.06, tz + 0.05, MAT.METAL, { skip: ['ny'] });
+        mb.beam([tubeX0 + 0.05, ty - 0.02, tz], [tubeX1 - 0.05, ty - 0.02, tz], 0.045, 0.045, dead ? MAT.GLASS : MAT.EMISSIVE_GREEN);
+        if (!dead) {
+          lights.push({
+            pos: { x: (inn.x0 + inn.x1) / 2, y: ty - 0.25, z: tz },
+            color: [0.55, 1.0, 0.6],
+            intensity: 2.2,
+            distance: 7,
+            priority: f < 3 ? 3 : 1,
+            kind: 'fluoro',
+          });
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Walkways (catwalk, bridges)
+  for (const w of circ.walkways) buildWalkway(w);
+
+  function buildWalkway(w: Walkway): void {
+    const r = w.rect;
+    const y = w.y;
+    solid(r.x0, y - 0.12, r.z0, r.x1, y, r.z1, MAT.METAL, [], { segU: BAY, segV: 9 });
+    const railH = 1.05;
+    const along = rectW(r) > rectD(r) ? 'x' : 'z';
+    for (const side of w.rails) {
+      let p: V3, q: V3;
+      if (side === 'E') { p = [r.x1 - 0.03, y, r.z0]; q = [r.x1 - 0.03, y, r.z1]; }
+      else if (side === 'W') { p = [r.x0 + 0.03, y, r.z0]; q = [r.x0 + 0.03, y, r.z1]; }
+      else if (side === 'N') { p = [r.x0, y, r.z0 + 0.03]; q = [r.x1, y, r.z0 + 0.03]; }
+      else { p = [r.x0, y, r.z1 - 0.03]; q = [r.x1, y, r.z1 - 0.03]; }
+      const len = Math.hypot(q[0] - p[0], q[2] - p[2]);
+      const n = Math.max(1, Math.round(len / 1.2));
+      for (let i = 0; i <= n; i++) {
+        const f = i / n;
+        const x = p[0] + (q[0] - p[0]) * f;
+        const z = p[2] + (q[2] - p[2]) * f;
+        mb.beam([x, y, z], [x, y + railH, z], 0.05, 0.05, MAT.METAL);
+      }
+      mb.beam([p[0], y + railH, p[2]], [q[0], y + railH, q[2]], 0.06, 0.05, MAT.METAL);
+      mb.beam([p[0], y + 0.55, p[2]], [q[0], y + 0.55, q[2]], 0.035, 0.035, MAT.METAL);
+      cb.beam([p[0], y + 0.6, p[2]], [q[0], y + 0.6, q[2]], 0.06, 1.2);
+    }
+    // Under-deck stringers / brackets.
+    if (w.kind === 'bridge') {
+      if (along === 'z') {
+        mb.beam([r.x0 + 0.1, y - 0.3, r.z0], [r.x0 + 0.1, y - 0.3, r.z1], 0.12, 0.3, MAT.RUST);
+        mb.beam([r.x1 - 0.1, y - 0.3, r.z0], [r.x1 - 0.1, y - 0.3, r.z1], 0.12, 0.3, MAT.RUST);
+      } else {
+        mb.beam([r.x0, y - 0.3, r.z0 + 0.1], [r.x1, y - 0.3, r.z0 + 0.1], 0.12, 0.3, MAT.RUST);
+        mb.beam([r.x0, y - 0.3, r.z1 - 0.1], [r.x1, y - 0.3, r.z1 - 0.1], 0.12, 0.3, MAT.RUST);
+      }
+    } else {
+      const doorE = core.doorFace === 'E';
+      const wx = doorE ? r.x0 : r.x1;
+      const ox = doorE ? r.x1 - 0.1 : r.x0 + 0.1;
+      for (let z = r.z0 + 0.6; z < r.z1; z += 2.4) mb.beam([wx, y - 1.4, z], [ox, y - 0.1, z], 0.08, 0.08, MAT.RUST);
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Market stalls under tarps.
+  {
+    const m = layout.market;
+    const tr = new Rng(layout.seed, 3000);
+    const lanes: { x: number; dir: number }[] = [
+      { x: m.x0, dir: 1 },
+      { x: m.x1, dir: -1 },
+    ];
+    for (const lane of lanes) {
+      let z = m.z0 + 0.6;
+      while (z < m.z1 - 1.8) {
+        const w = tr.range(1.8, 2.6);
+        const z1 = Math.min(m.z1 - 0.3, z + w);
+        const d = tr.range(1.0, 1.4);
+        const xo = lane.x;
+        const xi = lane.x + lane.dir * d;
+        const [x0, x1] = lane.dir > 0 ? [xo, xi] : [xi, xo];
+        // Keep the walking route clear (alley mouth, path to the courtyard).
+        const clear = (px: number, pz: number) => !nearRoute(px, 0, pz, 0.75);
+        if (!clear(xi, z) || !clear(xi, z1) || !clear(xi, (z + z1) / 2)) {
+          z = z1 + 0.4;
+          continue;
+        }
+        // counter + back shelf
+        solid(x0, 0, z + 0.1, x1, 0.95, z1 - 0.1, tr.chance(0.5) ? MAT.METAL : MAT.PLASTER, ['ny'], { segU: 9, segV: 9 });
+        const [s0, s1] = lane.dir > 0 ? [xo, xo + 0.4] : [xo - 0.4, xo];
+        solid(s0, 0.95, z + 0.1, s1, 1.9, z1 - 0.1, MAT.METAL, ['ny'], { segU: 9, segV: 9 });
+        // posts
+        const hi = tr.range(2.6, 2.9);
+        const lo = hi - tr.range(0.35, 0.6);
+        const front = lane.x + lane.dir * (d + 0.7);
+        for (const zz of [z + 0.12, z1 - 0.12]) {
+          mb.beam([xo + lane.dir * 0.1, 0, zz], [xo + lane.dir * 0.1, hi, zz], 0.06, 0.06, MAT.METAL);
+          mb.beam([front, 0, zz], [front, lo, zz], 0.05, 0.05, MAT.METAL);
+        }
+        // tarp, sagging slightly, both faces
+        const pA: V3 = [xo, hi + 0.02, z];
+        const pB: V3 = [front + lane.dir * 0.3, lo - 0.05, z];
+        const pC: V3 = [front + lane.dir * 0.3, lo - 0.05, z1];
+        const pD: V3 = [xo, hi + 0.02, z1];
+        const ny = 1;
+        const nx = lane.dir * (hi - lo) / (d + 1.0);
+        const nl = Math.hypot(nx, ny);
+        const up: V3 = [nx / nl, ny / nl, 0];
+        if (lane.dir > 0) {
+          mb.rawQuad(pA, pD, pC, pB, up, MAT.TARP);
+          mb.rawQuad(pA, pB, pC, pD, [-up[0], -up[1], 0], MAT.TARP);
+        } else {
+          mb.rawQuad(pA, pB, pC, pD, up, MAT.TARP);
+          mb.rawQuad(pA, pD, pC, pB, [-up[0], -up[1], 0], MAT.TARP);
+        }
+        // lantern under the tarp front edge
+        const lz = (z + z1) / 2;
+        const lx = front - lane.dir * 0.2;
+        mb.beam([lx, lo - 0.05, lz], [lx, lo - 0.35, lz], 0.01, 0.01, MAT.METAL);
+        mb.box(lx - 0.14, lo - 0.65, lz - 0.14, lx + 0.14, lo - 0.35, lz + 0.14, MAT.EMISSIVE_WARM);
+        lights.push({ pos: { x: lx, y: lo - 0.6, z: lz }, color: [1.0, 0.62, 0.3], intensity: 1.6, distance: 6, priority: 2, kind: 'lantern' });
+        // crates
+        if (tr.chance(0.6) && clear(xi + lane.dir * 0.35, z1 - 0.45)) {
+          const cx = xi + lane.dir * 0.35;
+          solid(cx - 0.25, 0, z1 - 0.7, cx + 0.25, 0.45, z1 - 0.2, MAT.PLASTER, ['ny'], { segU: 9, segV: 9 });
+        }
+        z = z1 + tr.range(0.2, 0.6);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Sign blanks on faces fronting open space (blockout for Phase 4 signage) + neon lights.
+  {
+    const tr = new Rng(layout.seed, 4000);
+    const open: Rect[] = [...layout.alleys, layout.market, court.rect];
+    const neon: [number, [number, number, number]][] = [
+      [MAT.EMISSIVE_CYAN, [0.2, 0.9, 1.0]],
+      [MAT.EMISSIVE_MAGENTA, [1.0, 0.2, 0.62]],
+      [MAT.EMISSIVE_AMBER, [1.0, 0.62, 0.15]],
+      [MAT.EMISSIVE_WARM, [1.0, 0.8, 0.6]],
+    ];
+    for (const t of layout.towers) {
+      if (t === C || t.role === 'annex') continue;
+      const faces: { n: [number, number]; plane: number; a0: number; a1: number }[] = [];
+      for (const o of open) {
+        const zo0 = Math.max(t.rect.z0, o.z0);
+        const zo1 = Math.min(t.rect.z1, o.z1);
+        const xo0 = Math.max(t.rect.x0, o.x0);
+        const xo1 = Math.min(t.rect.x1, o.x1);
+        if (zo1 - zo0 > 1.5 && Math.abs(t.rect.x1 - o.x0) < 1.3) faces.push({ n: [1, 0], plane: t.rect.x1, a0: zo0, a1: zo1 });
+        if (zo1 - zo0 > 1.5 && Math.abs(t.rect.x0 - o.x1) < 1.3) faces.push({ n: [-1, 0], plane: t.rect.x0, a0: zo0, a1: zo1 });
+        if (xo1 - xo0 > 1.5 && Math.abs(t.rect.z1 - o.z0) < 1.3) faces.push({ n: [0, 1], plane: t.rect.z1, a0: xo0, a1: xo1 });
+        if (xo1 - xo0 > 1.5 && Math.abs(t.rect.z0 - o.z1) < 1.3) faces.push({ n: [0, -1], plane: t.rect.z0, a0: xo0, a1: xo1 });
+      }
+      for (const f of faces) {
+        let a = f.a0 + tr.range(0.4, 1.6);
+        while (a < f.a1 - 0.8) {
+          // Skip the stair core door face (keep the door and catwalk clear).
+          const nearCore = t === S && f.plane === fr.doorX && a < core.rect.z1 + 0.5;
+          const blade = tr.chance(0.65);
+          const y0 = tr.range(3.2, 5.5) + (tr.chance(0.4) ? tr.int(1, 3) * FLOOR_H : 0);
+          const h = blade ? tr.range(2.0, 4.8) : tr.range(0.7, 1.2);
+          const wdt = blade ? tr.range(0.7, 1.1) : tr.range(1.8, 3.2);
+          const th = blade ? 0.22 : 0.18;
+          const alive = t.dead < 0.5 ? 1 : 0.4;
+          if (!nearCore && y0 + h < t.height - 1) {
+            const [mat, col] = neon[tr.int(0, neon.length - 1)];
+            const lit = tr.chance(0.85 * alive);
+            const [nx, nz] = f.n;
+            const out0 = 0.15;
+            if (blade) {
+              // Perpendicular to the wall: large faces look along the open space.
+              const out1 = out0 + wdt;
+              const [x0, x1] = nx !== 0 ? (nx > 0 ? [f.plane + out0, f.plane + out1] : [f.plane - out1, f.plane - out0]) : [a, a + th];
+              const [z0, z1] = nz !== 0 ? (nz > 0 ? [f.plane + out0, f.plane + out1] : [f.plane - out1, f.plane - out0]) : [a, a + th];
+              mb.box(x0, y0, z0, x1, y0 + h, z1, MAT.METAL);
+              const e = 0.012;
+              if (nx !== 0) {
+                mb.box(x0 + 0.06, y0 + 0.08, z0 - e, x1 - 0.06, y0 + h - 0.08, z0, lit ? mat : MAT.GLASS, { skip: ['pz'] });
+                mb.box(x0 + 0.06, y0 + 0.08, z1, x1 - 0.06, y0 + h - 0.08, z1 + e, lit ? mat : MAT.GLASS, { skip: ['nz'] });
+              } else {
+                mb.box(x0 - e, y0 + 0.08, z0 + 0.06, x0, y0 + h - 0.08, z1 - 0.06, lit ? mat : MAT.GLASS, { skip: ['px'] });
+                mb.box(x1, y0 + 0.08, z0 + 0.06, x1 + e, y0 + h - 0.08, z1 - 0.06, lit ? mat : MAT.GLASS, { skip: ['nx'] });
+              }
+              // bracket
+              const by = y0 + h + 0.15;
+              const mid = nx !== 0 ? (z0 + z1) / 2 : (x0 + x1) / 2;
+              if (nx !== 0) mb.beam([f.plane, by, mid], [f.plane + nx * (out1 + 0.05), by, mid], 0.05, 0.05, MAT.METAL);
+              else mb.beam([mid, by, f.plane], [mid, by, f.plane + nz * (out1 + 0.05)], 0.05, 0.05, MAT.METAL);
+              if (lit) {
+                const cx = (x0 + x1) / 2 + nz * 0;
+                const cz = (z0 + z1) / 2;
+                lights.push({ pos: { x: cx, y: y0 + h / 2, z: cz }, color: col, intensity: 1.2 + h * 0.4, distance: 9, priority: 2, kind: 'neon' });
+              }
+            } else {
+              // Flat box sign on the wall.
+              const along = nx !== 0 ? 'z' : 'x';
+              const a1 = Math.min(f.a1 - 0.2, a + wdt);
+              if (along === 'z') {
+                const [x0, x1] = nx > 0 ? [f.plane, f.plane + th] : [f.plane - th, f.plane];
+                mb.box(x0, y0, a, x1, y0 + h, a1, MAT.METAL);
+                const fx = nx > 0 ? x1 : x0 - 0.012;
+                mb.box(fx, y0 + 0.08, a + 0.08, fx + 0.012, y0 + h - 0.08, a1 - 0.08, lit ? mat : MAT.GLASS, { skip: [nx > 0 ? 'nx' : 'px'] });
+              } else {
+                const [z0, z1] = nz > 0 ? [f.plane, f.plane + th] : [f.plane - th, f.plane];
+                mb.box(a, y0, z0, a1, y0 + h, z1, MAT.METAL);
+                const fz = nz > 0 ? z1 : z0 - 0.012;
+                mb.box(a + 0.08, y0 + 0.08, fz, a1 - 0.08, y0 + h - 0.08, fz + 0.012, lit ? mat : MAT.GLASS, { skip: [nz > 0 ? 'nz' : 'pz'] });
+              }
+              if (lit) {
+                const off = 0.6;
+                const lx = nx !== 0 ? f.plane + nx * off : (a + a1) / 2;
+                const lz = nz !== 0 ? f.plane + nz * off : (a + a1) / 2;
+                lights.push({ pos: { x: lx, y: y0 + h / 2, z: lz }, color: col, intensity: 1.0 + wdt * 0.3, distance: 8, priority: 2, kind: 'neon' });
+              }
+            }
+          }
+          a += blade ? tr.range(1.2, 3.0) : wdt + tr.range(0.8, 2.4);
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Street lamps (sodium) along the street.
+  {
+    const zP = HALF + 1.6;
+    const offset = rng.range(0, 12);
+    for (let x = layout.street.x0 + offset; x < layout.street.x1; x += 13) {
+      const top = 6.8;
+      // Keep alley mouths clear of poles.
+      if (layout.alleys.some((a) => a.z1 >= HALF - 0.01 && x > a.x0 - 2.5 && x < a.x1 + 2.5)) continue;
+      mb.beam([x, 0.12, zP], [x, top, zP], 0.14, 0.14, MAT.METAL);
+      mb.beam([x, top, zP], [x, top + 0.3, zP + 1.6], 0.08, 0.08, MAT.METAL);
+      mb.box(x - 0.25, top + 0.05, zP + 1.4, x + 0.25, top + 0.3, zP + 2.1, MAT.METAL);
+      mb.box(x - 0.2, top, zP + 1.45, x + 0.2, top + 0.05, zP + 2.05, MAT.EMISSIVE_AMBER, { skip: ['py'] });
+      cb.box(x - 0.1, 0, zP - 0.1, x + 0.1, top, zP + 0.1);
+      lights.push({ pos: { x, y: top - 0.3, z: zP + 1.75 }, color: [1.0, 0.5, 0.16], intensity: 9, distance: 24, priority: Math.abs(x) < 20 ? 5 : 3, kind: 'sodium' });
+    }
+  }
+
+  // Rooftop: one sign still flickering on the dead rooftop tower (visible from the rooftop and the bridge).
+  {
+    const r = R.rect;
+    const y = R.height + R.parapet;
+    const doorE = core.doorFace === 'E';
+    const x0 = doorE ? r.x0 + 1.0 : r.x1 - 4.6;
+    mb.beam([x0 + 0.3, R.height, r.z0 + 0.6], [x0 + 0.3, y + 2.8, r.z0 + 0.6], 0.1, 0.1, MAT.RUST);
+    mb.beam([x0 + 3.3, R.height, r.z0 + 0.6], [x0 + 3.3, y + 2.8, r.z0 + 0.6], 0.1, 0.1, MAT.RUST);
+    mb.box(x0, y + 1.2, r.z0 + 0.5, x0 + 3.6, y + 2.6, r.z0 + 0.7, MAT.METAL);
+    mb.box(x0 + 0.1, y + 1.3, r.z0 + 0.7, x0 + 1.9, y + 2.5, r.z0 + 0.712, MAT.EMISSIVE_MAGENTA, { skip: ['nz'] });
+    lights.push({ pos: { x: x0 + 1, y: y + 1.9, z: r.z0 + 1.4 }, color: [1.0, 0.2, 0.62], intensity: 3, distance: 10, priority: 4, kind: 'neon' });
+  }
+
+  return { lights, water };
+}

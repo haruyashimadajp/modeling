@@ -7,6 +7,97 @@ import { createPostPipeline, postOptionsFromPreset } from './post/pipeline';
 import { buildTestScene } from './core/testScene';
 import { setProgress, finishLoading, failLoading } from './ui/loading';
 import { Clock } from './core/loop';
+import { LANDMARKS } from './core/params';
+import { generateInWorker } from './gen/client';
+import type { CityData, Viewpoint } from './gen/types';
+import { EYE } from './gen/types';
+import { buildCityScene } from './world/city';
+import { createSky, FOG } from './lighting/sky';
+import { LightPool } from './lighting/lightPool';
+import { CollisionWorld } from './player/collision';
+import { PlayerController } from './player/controller';
+import { Input } from './player/input';
+
+interface Content {
+  lightCount: number;
+  update(time: number, dt: number): void;
+}
+
+async function buildCity(
+  params: ReturnType<typeof readParams>,
+  preset: (typeof PRESETS)[keyof typeof PRESETS],
+  scene: THREE.Scene,
+  camera: THREE.PerspectiveCamera,
+  canvas: HTMLCanvasElement,
+): Promise<Content & { city: CityData }> {
+  const t0 = performance.now();
+  const city = await generateInWorker({ seed: params.seed, backdropDensity: preset.backdropDensity, ao: true }, (f, label) =>
+    setProgress(0.05 + f * 0.85, `generating: ${label}`),
+  );
+  setProgress(0.92, 'building scene');
+  console.info(`city seed ${city.seed} hash ${city.hash} generated in ${(performance.now() - t0).toFixed(0)} ms`, city.stats);
+  if (city.routeIssues.length) console.warn('route issues', city.routeIssues);
+  const cs = buildCityScene(city);
+  scene.add(cs.group);
+  scene.add(createSky());
+  scene.fog = new THREE.FogExp2(FOG, 0.0062);
+  scene.add(new THREE.HemisphereLight(new THREE.Color(0.2, 0.12, 0.16), new THREE.Color(0.012, 0.016, 0.03), 0.9));
+  const pool = new LightPool(city.lights, preset.maxLights, scene, 1);
+
+  const world = new CollisionWorld(city.collider);
+  const player = new PlayerController(world);
+  const vpByName = new Map<string, Viewpoint>(city.viewpoints.map((v) => [v.name, v]));
+  const eyeV = new THREE.Vector3();
+  /** Shot mode places the camera exactly at the viewpoint; walk mode drops the player on the ground below it. */
+  let fixedCam: Viewpoint | null = null;
+  const goTo = (vp: Viewpoint) => {
+    player.teleport(vp.pos.x, vp.pos.y - EYE, vp.pos.z);
+    player.yaw = vp.yaw;
+    player.pitch = vp.pitch;
+    camera.fov = vp.fov;
+    camera.updateProjectionMatrix();
+  };
+  const start = vpByName.get(params.view ?? 'entry')!;
+  goTo(start);
+  if (params.shot) fixedCam = start;
+
+  let input: Input | null = null;
+  if (!params.shot) {
+    input = new Input(canvas);
+    const hint = document.createElement('div');
+    hint.id = 'hint';
+    hint.textContent = 'click to walk · WASD / Shift / Space · 1-7 landmarks · F fly · H head bob';
+    document.body.appendChild(hint);
+    input.onKey = (code) => {
+      const n = Number(code.replace('Digit', ''));
+      if (code.startsWith('Digit') && n >= 1 && n <= LANDMARKS.length) goTo(vpByName.get(LANDMARKS[n - 1])!);
+      if (code === 'KeyF') player.fly = !player.fly;
+      if (code === 'KeyH') player.headBob = !player.headBob;
+    };
+  }
+  const sens = 0.0022;
+  return {
+    city,
+    lightCount: pool.lights.length,
+    update(_time: number, dt: number) {
+      if (fixedCam) {
+        camera.position.set(fixedCam.pos.x, fixedCam.pos.y, fixedCam.pos.z);
+        camera.rotation.set(fixedCam.pitch, fixedCam.yaw, 0, 'YXZ');
+      } else {
+        if (input) {
+          const [dx, dy] = input.look();
+          player.yaw -= dx * sens;
+          player.pitch = Math.max(-1.5, Math.min(1.5, player.pitch - dy * sens));
+          player.update(dt, input.intent());
+        }
+        player.eye(eyeV);
+        camera.position.copy(eyeV);
+        camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
+      }
+      pool.update(camera.position);
+    },
+  };
+}
 
 declare global {
   interface Window {
@@ -41,10 +132,16 @@ async function main(): Promise<void> {
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 2000);
-  if (params.scene !== 'test') {
-    throw new Error('city not implemented yet (use ?scene=test)');
+  let content: Content;
+  let info: Record<string, unknown> = {};
+  if (params.scene === 'test') {
+    const t = buildTestScene(scene, camera);
+    content = { lightCount: t.lightCount, update: (time) => t.update(time) };
+  } else {
+    const c = await buildCity(params, preset, scene, camera, renderer.domElement);
+    content = c;
+    info = { seed: c.city.seed, hash: c.city.hash, view: params.view ?? 'entry', ...c.city.stats };
   }
-  const content = buildTestScene(scene, camera);
 
   const post = createPostPipeline(renderer, scene, camera, postOptionsFromPreset(preset, TONE_MAPPINGS[params.tm]));
   const stats = params.debug ? new StatsOverlay(renderer, backend, preset.name) : null;
@@ -82,14 +179,15 @@ async function main(): Promise<void> {
   renderer.setAnimationLoop(() => {
     try {
       clock.tick();
-      content.update(clock.time);
+      content.update(clock.time, clock.dt);
       post.render();
       stats?.frame(clock.frameMs, content.lightCount);
+      if (stats && info.hash) stats.extra = { seed: `${info.seed} (${info.hash})` };
       if (params.shot && clock.frame >= params.frames && window.__shot && !window.__shot.ready) {
         // Stop rendering so every capture of this page sees the same frame.
         renderer.setAnimationLoop(null);
         window.__shot.ready = true;
-        window.__shot.info = { backend, preset: preset.name, frames: clock.frame };
+        window.__shot.info = { backend, preset: preset.name, frames: clock.frame, hash: info.hash, tris: renderer.info.render.triangles, draws: renderer.info.render.drawCalls };
       }
     } catch (err) {
       renderer.setAnimationLoop(null);
