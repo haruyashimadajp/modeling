@@ -84,7 +84,9 @@ const high: Preset = {
   resolutionScale: 1,
   targetPixels: 2560 * 1440,
   minResolutionScale: 0.6,
-  maxLights: 256,
+  // Forward point lights are unrolled into every lit shader (main + reflection pass); beyond ~100 the shader
+  // stalls even headless. Capped until Phase 4's clustered lighting; the pool picks the most relevant.
+  maxLights: 64,
   shadowMapSize: 2048,
   backdropDensity: 1.5,
   planarReflection: 0.75,
@@ -98,7 +100,7 @@ export const PHOTO: Preset = {
   targetPixels: 0,
   minResolutionScale: 1,
   dynamicResolution: false,
-  maxLights: 512,
+  maxLights: 64, // see High; Phase 4 clustered lighting raises this
   shadowMapSize: 4096,
   planarReflection: 1,
 };

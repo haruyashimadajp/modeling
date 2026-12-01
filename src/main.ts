@@ -140,7 +140,7 @@ async function buildCity(
         camera.position.copy(eyeV);
         camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
       }
-      pool.update(camera.position, dt);
+      pool.update(camera, dt);
     },
   };
 }
@@ -238,11 +238,20 @@ async function main(): Promise<void> {
       post.render();
       stats?.frame(clock.frameMs, content.lightCount);
       if (stats && info.hash) stats.extra = { seed: `${info.seed} (${info.hash})` };
-      if (params.shot && clock.frame >= params.frames && window.__shot && !window.__shot.ready) {
-        // Stop rendering so every capture of this page sees the same frame.
+      if (params.shot && clock.frame === params.frames && window.__shot && !window.__shot.ready) {
+        // Stop rendering so every capture of this page sees the same frame, and wait for the GPU to finish
+        // (a GPU stall then surfaces as a timeout here instead of a hung screenshot).
         renderer.setAnimationLoop(null);
-        window.__shot.ready = true;
-        window.__shot.info = { backend, preset: preset.name, frames: clock.frame, hash: info.hash, genMs: info.ms_total, tris: renderer.info.render.triangles, draws: renderer.info.render.drawCalls };
+        const shotInfo = { backend, preset: preset.name, frames: clock.frame, hash: info.hash, genMs: info.ms_total, tris: renderer.info.render.triangles, draws: renderer.info.render.drawCalls };
+        const device = (renderer.backend as unknown as { device?: GPUDevice }).device;
+        const idle = device ? device.queue.onSubmittedWorkDone() : Promise.resolve();
+        const timeout = new Promise<never>((_, rej) => setTimeout(() => rej(new Error('GPU did not go idle within 60 s')), 60000));
+        Promise.race([idle, timeout])
+          .then(() => {
+            window.__shot!.ready = true;
+            window.__shot!.info = shotInfo;
+          })
+          .catch((e: unknown) => reportError(String(e)));
       }
     } catch (err) {
       renderer.setAnimationLoop(null);

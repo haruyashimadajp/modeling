@@ -20,7 +20,7 @@ export function generateBackdrop(layout: Layout, density: number): BackdropData 
   const ring = (inner: number, outer: number, count: number, hMin: number, hMax: number) => {
     let placed = 0;
     for (let guard = 0; guard < count * 12 && placed < count; guard++) {
-      // Rejection-sample the annulus without trig (Math.sin/cos rounding may differ between JS engines).
+      // Rejection-sample the annulus (no trig needed).
       const x = rng.range(-outer, outer);
       const z = rng.range(-outer, outer);
       const r = Math.sqrt(x * x + z * z);

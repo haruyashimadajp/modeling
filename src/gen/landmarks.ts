@@ -4,8 +4,9 @@
 import type { Circulation, Layout, Viewpoint } from './types';
 import { EYE, FLOOR_H, HALF } from './types';
 import { coreFrame } from './circulation';
+import { datan2 } from './dmath';
 
-const yawTo = (dx: number, dz: number) => Math.atan2(-dx, -dz);
+const yawTo = (dx: number, dz: number) => datan2(-dx, -dz);
 
 export function generateViewpoints(layout: Layout, circ: Circulation): Viewpoint[] {
   const S = layout.towers[layout.stairId];

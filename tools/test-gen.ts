@@ -197,6 +197,7 @@ for (const seed of seeds) {
   if (tp) problems.push(`teleport: ${tp}`);
   const em = emissivesInView(a);
   for (const [k, n] of Object.entries(em)) if (n < (MIN_EMISSIVE[k] ?? 0)) problems.push(`only ${n} lit sources in the ${k} view`);
+  if (!a.lights.some((l) => l.kind === 'sodium' && Math.abs(l.pos.y - 4.2) < 0.05 && l.pos.z > 18 && l.pos.z < 26.5)) problems.push('no entry lamp at the alley mouth');
   const refl = reflectedInCourtyard(a);
   em.reflected = refl;
   if (refl < 6) problems.push(`only ${refl} lit sources reflected in the courtyard pool`);

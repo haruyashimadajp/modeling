@@ -182,6 +182,23 @@ Fixed:
 Deferred (minor, later phases): stairwell khaki under green light (Phase 2 tile), bookcase-regular collapse floors
 (Phase 6), flat walls away from lights (Phase 4 irradiance), sparse antennas on some seeds (Phase 6 overgrowth).
 
+### Review round 3 (Phase 1, final)
+
+Reviewer B (engineering): 0 critical, 1 major, 6 minor. Fixed:
+- [maj] High stopped rendering (every generated light, ~110-130, became a forward point light: shader stall) ->
+  High/Photo capped at 64 pool lights; shots now wait for the GPU queue to go idle before `ready`, so a stall
+  shows as an error instead of a screenshot timeout. High verified on seed 4.
+- [min] Engine-dependent trig/pow in src/gen -> `src/gen/dmath.ts` (max error 2e-14 vs Math.*); rubble profile uses
+  k*sqrt(k) instead of k**1.3. Hash comments corrected (sin/cos/atan2/pow/tan differ between V8 builds; hypot and
+  sqrt don't).
+- [min] Low light pool wasted slots -> lights whose range sphere misses the frustum score 0; score uses distance
+  beyond the light's range; reselect on 2 m movement or ~20 degree turn.
+- [min] Floodlight tripods buried in rubble -> each foot is seated on the rubble/pool/ledge height.
+- [min] Entry lamp missing on some seeds / clipping a sign -> lamp on the street face of the mouth tower (street
+  faces carry no signs), fallback pole lamp; test:gen asserts it exists.
+- [min] `invisible()` restores state in finally; PROGRESS deviations/acceptance/known issues updated.
+Reviewer A (art) round 3: see below.
+
 ### Acceptance (Phase 1)
 
 - Walk from `entry` to `rooftop`: **done**. `npm run test:gen` makes the real PlayerController (capsule + ground
@@ -189,9 +206,11 @@ Deferred (minor, later phases): stairwell khaki under green light (Phase 2 tile)
   courtyard rim -> stair core (all floors) -> catwalk detour -> bridge -> rooftop, for every tested seed (1-24 in
   the last run), plus a static capsule-width ray check of every route segment.
 - All seven viewpoint shots exist: **done**, `docs/shots/phase-1/*.jpg` (seed 1, Low preset, WebGPU/SwiftShader).
-- Same seed gives the same result: **done** for structure and geometry (Node run twice + browser worker vs Node
-  hash checked by shoot.mjs). The baked AO channel can differ by +-1 LSB between three-mesh-bvh builds and is
-  hashed separately; Safari/JavaScriptCore is untested (Math.sin/cos rounding could differ, see Known issues).
+- Same seed gives the same result: **done**. Node run twice + browser worker vs Node hash checked by shoot.mjs on
+  every shot. src/gen uses `dmath.ts` (sin/cos/atan2 from + - * / and sqrt only) instead of Math.sin/cos/atan2/pow,
+  so no geometry or decision depends on engine-specific rounding; the hash additionally quantises positions to
+  0.1 mm and rounds JSON floats to 1e-5. The baked AO channel can differ by +-1 LSB between three-mesh-bvh builds
+  and is hashed separately. Safari is untested.
 - Grey-box landmarks: all seven exist and read (stairwell, courtyard flood, collapse cross-section, rooftop,
   bridge gap, market, entry alley). Facades are still blank slabs: the detail rule is Phase 3's acceptance.
 - Generation time: 6-7 s in the Chromium worker in this (slow, software) container, dominated by AO.
@@ -221,8 +240,12 @@ Deferred (minor, later phases): stairwell khaki under green light (Phase 2 tile)
 - Reversed-Z depth is off (it was turned on after Phase 0 review round 1): r187's ReflectorNode computes an
   oblique near plane for standard depth only, so the flood-water reflection rendered empty with reversed Z.
 - Phase 1 includes things PLAN schedules later, as blockout placeholders: emissive sign blanks (Phase 4 replaces
-  them with SDF neon signs), a planar reflection on the flood water (Phase 2/4 add ripples + SSR elsewhere), a
-  point-light pool (Phase 4 clustered lighting replaces it), one hero spot light.
+  them with SDF neon signs), lit shopfront panels at the entry (Phase 3 shopfronts), a planar reflection on the
+  flood water (Phase 2/4 add ripples + SSR elsewhere), a point-light pool (Phase 4 clustered lighting replaces
+  it), and two floodlight spot lights at the collapse (only the first casts shadows).
+- High and Photo are capped at 64 forward point lights (PLAN wants hundreds): three unrolls every point light
+  into each lit shader of the main and reflection passes; with ~110 the shaders stall even headless. Phase 4's
+  clustered lighting lifts the cap.
 
 - `tools/shoot.mjs` writes PNGs to `tmp/shots/` (gitignored) and only writes `docs/shots/phase-N/*.jpg` when
   `--phase=N` is passed (PLAN §8 implies it writes to docs directly). Reason: keep review iterations out of git.
@@ -244,7 +267,7 @@ Deferred (minor, later phases): stairwell khaki under green light (Phase 2 tile)
   per-instance term), or move the bake to a GPU compute pass at load. Without that, the 15 s target will fail.
 - TRAA: the flood water's velocity describes the surface, not the reflected content, so reflections can ghost
   under fast camera motion. Revisit with SSR/ripples (Phase 2/4).
-- Determinism on Safari is unverified: a few geometry values use Math.sin/cos/pow (rubble tilts, slab tips).
-  Layout decisions don't depend on trig any more, but the geometry hash could differ on JavaScriptCore.
+- Determinism on Safari is unverified (expected to hold: src/gen avoids engine-dependent Math functions).
+- Medium uses 64 forward point lights and High/Photo are capped at 64 until Phase 4 (see Deviations).
 - Preset flags `ssr`, `gtao`, `volumetricFog`, `grain` and `dynamicResolution` exist but do nothing yet; `PHOTO`
   is not reachable until Phase 7.

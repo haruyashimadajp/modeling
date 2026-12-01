@@ -178,8 +178,11 @@ export class ColliderBuilder {
   invisible(fn: () => void): void {
     const prev = this.hidden;
     this.hidden = true;
-    fn();
-    this.hidden = prev;
+    try {
+      fn();
+    } finally {
+      this.hidden = prev;
+    }
   }
 
   tri(a: V3, b: V3, c: V3): void {

@@ -3,6 +3,7 @@
 // generator (Phase 3), sign blanks with SDF neon (Phase 4), and enrich the collapse (Phase 6).
 
 import { Rng, hash3f } from './rng';
+import { dsin, dcos } from './dmath';
 import type { MeshBuilder, ColliderBuilder, V3 } from './builder';
 import type { Circulation, HeroLight, Layout, Light, Rect, Tower, Walkway } from './types';
 import { BAY, FLOOR_H, HALF, MAT, rectW, rectD } from './types';
@@ -181,6 +182,9 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
   cb.beam([sx0 + stepW / 2, -0.05, pool.z1 + 0.15], [sx0 + stepW / 2, fy - 0.05, pool.z1 - 0.3 * nSteps + 0.15], stepW, 0.1);
   water.push(pool.x0, pool.z0, pool.x1, pool.z1, court.waterY);
 
+  // Ground height including the rubble cone (set by buildCollapse); used to seat things on the rubble.
+  let groundAt = (x: number, z: number) => (x > pool.x0 && x < pool.x1 && z > pool.z0 && z < pool.z1 ? fy : 0);
+
   // ---------------------------------------------------------------------------------------------
   // Towers
   for (const t of layout.towers) {
@@ -256,10 +260,10 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     for (let i = 0; i < n; i++) {
       const a0 = (i / n) * Math.PI * 2;
       const a1 = ((i + 1) / n) * Math.PI * 2;
-      const p0: V3 = [cx + Math.cos(a0) * r, y0, cz + Math.sin(a0) * r];
-      const p1: V3 = [cx + Math.cos(a1) * r, y0, cz + Math.sin(a1) * r];
+      const p0: V3 = [cx + dcos(a0) * r, y0, cz + dsin(a0) * r];
+      const p1: V3 = [cx + dcos(a1) * r, y0, cz + dsin(a1) * r];
       const am = (a0 + a1) / 2;
-      const nrm: V3 = [Math.cos(am), 0, Math.sin(am)];
+      const nrm: V3 = [dcos(am), 0, dsin(am)];
       mb.rawQuad(p1, p0, [p0[0], y1, p0[2]], [p1[0], y1, p1[2]], nrm, mat);
       if (cap) mb.rawQuad([cx, y1, cz], [cx, y1, cz], [p1[0], y1, p1[2]], [p0[0], y1, p0[2]], [0, 1, 0], mat);
     }
@@ -465,8 +469,8 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
         if (f > 1 && hash3f(t.id, f, s + 99) < 0.25 && l > 1) {
           const ang = tr.range(0.35, 0.8) * (W ? 1 : -1);
           const len = tr.range(0.8, 1.8);
-          const ca = Math.cos(ang);
-          const sa = Math.sin(ang);
+          const ca = dcos(ang);
+          const sa = dsin(ang);
           const ex = X(l);
           const dir: V3 = [W ? -ca : ca, -Math.abs(sa), 0];
           mb.obox([ex + dir[0] * len * 0.5, y0 - 0.15 + dir[1] * len * 0.5, (z0 + z1) / 2], dir, [-dir[1] * (W ? -1 : 1), Math.abs(dir[0]), 0], [0, 0, 1], len / 2, 0.15, segLen / 2 - 0.02, MAT.SLAB);
@@ -538,8 +542,11 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
       const dz = (z - ccz) / 1.6;
       const rr = Math.hypot(Math.max(0, -dx) * 1.0 + Math.max(0, dx) * 0.6, dz);
       const n = (hash3f(Math.round(x / cell), Math.round(z / cell), 77) - 0.5) * 0.5;
-      return H * Math.max(0, 1 - rr / Rr) ** 1.3 + n * Math.min(1, H * (1 - rr / Rr));
+      const k = Math.max(0, 1 - rr / Rr);
+      return H * k * Math.sqrt(k) + n * Math.min(1, H * (1 - rr / Rr)); // k^1.5 via exact sqrt (no pow)
     };
+    const ground0 = groundAt;
+    groundAt = (x, z) => Math.max(ground0(x, z), baseY(x, z) + hAt(x, z) - 0.05);
     const gx0 = faceX - Rr * 1.1;
     const gx1 = faceX + Rr * 1.1;
     for (let z = ccz - Rr * 1.7; z < ccz + Rr * 1.7; z += cell) {
@@ -569,15 +576,15 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     for (let i = 0; i < 26; i++) {
       const ang = tr.range(0, Math.PI * 2);
       const rad = tr.range(0, Rr * 1.1);
-      const x = faceX + Math.cos(ang) * rad * (Math.cos(ang) * out > 0 ? 1 : 0.4);
-      const z = ccz + Math.sin(ang) * rad * 1.5;
+      const x = faceX + dcos(ang) * rad * (dcos(ang) * out > 0 ? 1 : 0.4);
+      const z = ccz + dsin(ang) * rad * 1.5;
       if (Math.abs(z) > HALF) continue;
       const y = baseY(x, z) + Math.max(0, hAt(x, z)) - 0.1;
       const s = tr.range(0.3, 1.4);
       const a = tr.range(0, Math.PI);
       const tilt = tr.range(-0.6, 0.6);
-      const ax: V3 = [Math.cos(a) * Math.cos(tilt), Math.sin(tilt), Math.sin(a) * Math.cos(tilt)];
-      const up: V3 = [-Math.sin(tilt) * Math.cos(a), Math.cos(tilt), -Math.sin(tilt) * Math.sin(a)];
+      const ax: V3 = [dcos(a) * dcos(tilt), dsin(tilt), dsin(a) * dcos(tilt)];
+      const up: V3 = [-dsin(tilt) * dcos(a), dcos(tilt), -dsin(tilt) * dsin(a)];
       const dz: V3 = [ax[1] * up[2] - ax[2] * up[1], ax[2] * up[0] - ax[0] * up[2], ax[0] * up[1] - ax[1] * up[0]];
       mb.obox([x, y, z], ax, up, dz, s, tr.range(0.08, 0.2), s * tr.range(0.4, 1), tr.chance(0.7) ? MAT.SLAB : MAT.RUBBLE);
     }
@@ -946,24 +953,30 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     }
   }
 
-  // Entry: a sodium wall lamp on the corner of the alley mouth, and lit ground-floor shopfront panels a few
-  // metres in (Phase 3's facade generator replaces these with real recessed shopfronts).
+  // Entry: a sodium lamp on the street face of a tower at the alley mouth (street faces carry no signs, so it
+  // never clips one), and lit ground-floor shopfront panels a few metres in (Phase 3's facade generator replaces
+  // these with real recessed shopfronts).
   {
     const a = layout.alleys[layout.alleys.length > 1 ? 1 : 0];
     const tr = new Rng(layout.seed, 6000);
+    let lampDone = false;
     for (const side of [-1, 1]) {
       const wx = side < 0 ? a.x0 : a.x1;
-      const wall = layout.towers.find((t) => Math.abs((side < 0 ? t.rect.x1 : t.rect.x0) - wx) < 1.3 && t.rect.z1 > HALF - 3);
+      const walls = layout.towers
+        .filter((t) => Math.abs((side < 0 ? t.rect.x1 : t.rect.x0) - wx) < 1.3 && t.rect.z1 >= a.z0 + 2 && t.rect.z0 < HALF)
+        .sort((p, q) => q.rect.z1 - p.rect.z1);
+      const wall = walls[0];
       if (!wall) continue;
       const px = side < 0 ? wall.rect.x1 : wall.rect.x0;
       const n = side < 0 ? 1 : -1;
-      if (side < 0) {
-        // corner lamp
-        const lz = Math.min(wall.rect.z1, HALF) - 0.4;
-        mb.beam([px, 4.4, lz], [px + n * 0.9, 4.6, lz], 0.06, 0.06, MAT.METAL);
-        mb.box(px + n * 0.9 - 0.2, 4.45, lz - 0.15, px + n * 0.9 + 0.2, 4.65, lz + 0.15, MAT.METAL);
-        mb.box(px + n * 0.9 - 0.16, 4.42, lz - 0.12, px + n * 0.9 + 0.16, 4.45, lz + 0.12, MAT.EMISSIVE_AMBER, { skip: ['py'] });
-        lights.push({ pos: { x: px + n * 0.9, y: 4.2, z: lz }, color: [1.0, 0.5, 0.16], intensity: 7, distance: 13, priority: 5, kind: 'sodium' });
+      if (!lampDone && wall.rect.z1 >= HALF - 6) {
+        const lz = wall.rect.z1;
+        const lx = px - n * 0.6;
+        mb.beam([lx, 4.4, lz], [lx, 4.6, lz + 0.9], 0.06, 0.06, MAT.METAL);
+        mb.box(lx - 0.15, 4.45, lz + 0.7, lx + 0.15, 4.65, lz + 1.1, MAT.METAL);
+        mb.box(lx - 0.12, 4.42, lz + 0.74, lx + 0.12, 4.45, lz + 1.06, MAT.EMISSIVE_AMBER, { skip: ['py'] });
+        lights.push({ pos: { x: lx, y: 4.2, z: lz + 0.9 }, color: [1.0, 0.5, 0.16], intensity: 7, distance: 13, priority: 5, kind: 'sodium' });
+        lampDone = true;
       }
       for (let k = 0; k < 2; k++) {
         const z1 = Math.min(wall.rect.z1, HALF) - tr.range(2.5, 4) - k * tr.range(3, 4.5);
@@ -974,6 +987,16 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
         mb.box(Math.min(px + n * 0.12, px + n * (0.12 + e)), 0.5, z0, Math.max(px + n * 0.12, px + n * (0.12 + e)), 2.45, z1, MAT.EMISSIVE_WARM, { skip: [n > 0 ? 'nx' : 'px'] });
         lights.push({ pos: { x: px + n * 1.0, y: 1.6, z: (z0 + z1) / 2 }, color: [1.0, 0.72, 0.45], intensity: 2.6, distance: 6, priority: 4, kind: 'tungsten' });
       }
+    }
+    if (!lampDone) {
+      // No tower reaches the street at the mouth: a pole lamp on the near sidewalk beside the alley.
+      const lx = a.x0 - 0.8;
+      const lz = HALF + 0.6;
+      mb.beam([lx, 0.12, lz], [lx, 4.6, lz], 0.1, 0.1, MAT.METAL);
+      mb.box(lx - 0.15, 4.45, lz - 0.2, lx + 0.15, 4.65, lz + 0.2, MAT.METAL);
+      mb.box(lx - 0.12, 4.42, lz - 0.16, lx + 0.12, 4.45, lz + 0.16, MAT.EMISSIVE_AMBER, { skip: ['py'] });
+      cb.box(lx - 0.06, 0, lz - 0.06, lx + 0.06, 4.6, lz + 0.06);
+      lights.push({ pos: { x: lx, y: 4.2, z: lz }, color: [1.0, 0.5, 0.16], intensity: 7, distance: 13, priority: 5, kind: 'sodium' });
     }
   }
 
@@ -1053,9 +1076,10 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     const zs = [0.28, 0.72].map((f) => C.rect.z0 + rectD(C.rect) * f);
     zs.forEach((z, i) => {
       const sx = faceX + out * tr.range(2.6, 3.4);
-      const base = sx > pool.x0 && sx < pool.x1 && z > pool.z0 && z < pool.z1 ? fy : 0;
-      const top = base + 2.4;
-      for (const [dx, dz] of [[0.5, 0], [-0.25, 0.43], [-0.25, -0.43]]) mb.beam([sx + dx, base, z + dz], [sx, top, z], 0.04, 0.04, MAT.METAL);
+      // Seat each foot on the rubble / pool floor / ledge, whichever is under it.
+      const feet = [[0.5, 0], [-0.25, 0.43], [-0.25, -0.43]].map(([dx, dz]) => [sx + dx, groundAt(sx + dx, z + dz), z + dz] as V3);
+      const top = Math.max(...feet.map((f) => f[1])) + 2.2;
+      for (const f of feet) mb.beam(f, [sx, top, z], 0.04, 0.04, MAT.METAL);
       mb.box(sx - 0.22, top, z - 0.3, sx + 0.22, top + 0.4, z + 0.3, MAT.METAL);
       mb.box(W ? sx - 0.232 : sx + 0.22, top + 0.06, z - 0.24, W ? sx - 0.22 : sx + 0.232, top + 0.34, z + 0.24, MAT.EMISSIVE_WARM, { skip: [W ? 'px' : 'nx'] });
       const lp = { x: sx - out * 0.3, y: top + 0.2, z };

@@ -74,8 +74,7 @@ export function generateCity(opts: GenOptions, progress: Progress = () => undefi
   // CJS build (Node), so AO is not part of the structural determinism contract.
   let h = 0x811c9dc5;
   let hAo = 0x811c9dc5;
-  // Positions quantised to 0.1 mm: values derived from trig/hypot can differ in the last float64 ulp between
-  // V8 builds, which occasionally flips a float32 rounding.
+  // Positions quantised to 0.1 mm (see above).
   const q = (a: Float32Array, s: number) => {
     const o = new Int32Array(a.length);
     for (let i = 0; i < a.length; i++) o[i] = Math.round(a[i] * s);
@@ -83,7 +82,7 @@ export function generateCity(opts: GenOptions, progress: Progress = () => undefi
   };
   for (const c of chunks) {
     h = fnv(h, q(c.position, 1e4));
-    // Normals quantised (they come from hypot/trig, whose last ulp can differ between V8 builds).
+    // Normals quantised (see above).
     const qn = new Int16Array(c.normal.length);
     for (let i = 0; i < qn.length; i++) qn[i] = Math.round(c.normal[i] * 1000);
     h = fnv(h, new Uint8Array(qn.buffer));
@@ -100,8 +99,9 @@ export function generateCity(opts: GenOptions, progress: Progress = () => undefi
   h = fnv(h, q(collider, 1e4));
   h = fnv(h, new Uint8Array(new Float32Array(water).buffer));
   h = fnv(h, new Uint8Array(backdrop.boxes.buffer));
-  // Floats are rounded to 1e-5 before hashing: Math.atan2/hypot results can differ in the last ulp between
-  // V8 builds (Node vs Chromium), which only affects viewpoint angles, never the city.
+  // Belt and braces: src/gen uses dmath.ts (exact across engines) instead of Math.sin/cos/atan2/pow, and the
+  // hash additionally rounds JSON floats to 1e-5 and quantises geometry, so a stray engine-dependent op can't
+  // make the browser/Node check flaky.
   const round = (_k: string, v: unknown) => (typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 1e5) / 1e5 : v);
   h = fnv(h, new TextEncoder().encode(JSON.stringify({ layout, circulation, viewpoints, lights, heroLights }, round)));
 

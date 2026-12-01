@@ -18,6 +18,11 @@ export class LightPool {
   private want: Int32Array;
   private level: Float32Array;
   private first = true;
+  private lastDir = new THREE.Vector3(0, 0, 0);
+  private dir = new THREE.Vector3();
+  private frustum = new THREE.Frustum();
+  private m4 = new THREE.Matrix4();
+  private sphere = new THREE.Sphere();
   private chosen: Uint8Array;
   private kept: Uint8Array;
 
@@ -38,8 +43,17 @@ export class LightPool {
     this.kept = new Uint8Array(all.length);
   }
 
-  update(cam: THREE.Vector3, dt: number): void {
-    if (this.first || cam.distanceToSquared(this.last) > 4) this.select(cam);
+  update(camera: THREE.PerspectiveCamera, dt: number): void {
+    const cam = camera.position;
+    camera.getWorldDirection(this.dir);
+    // Reselect after moving 2 m or turning ~20 degrees.
+    if (this.first || cam.distanceToSquared(this.last) > 4 || this.dir.dot(this.lastDir) < 0.94) {
+      camera.updateMatrixWorld();
+      this.m4.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      this.frustum.setFromProjectionMatrix(this.m4);
+      this.lastDir.copy(this.dir);
+      this.select(cam);
+    }
     const immediate = this.first || dt <= 0;
     this.first = false;
     const step = immediate ? 1 : dt / FADE;
@@ -74,10 +88,18 @@ export class LightPool {
     const all = this.all;
     for (let i = 0; i < all.length; i++) {
       const l = all[i];
+      // A light whose range sphere misses the frustum can't touch a visible pixel.
+      this.sphere.center.set(l.pos.x, l.pos.y, l.pos.z);
+      this.sphere.radius = l.distance;
+      if (!this.frustum.intersectsSphere(this.sphere)) {
+        this.scores[i] = 0;
+        continue;
+      }
       const dx = l.pos.x - cam.x;
-      const dy = (l.pos.y - cam.y) * 1.5;
+      const dy = l.pos.y - cam.y;
       const dz = l.pos.z - cam.z;
-      this.scores[i] = (l.priority * l.intensity * l.distance * l.distance) / (1 + dx * dx + dy * dy + dz * dz);
+      const outside = Math.max(0, Math.sqrt(dx * dx + dy * dy + dz * dz) - l.distance);
+      this.scores[i] = (l.priority * l.intensity) / (1 + outside * outside);
     }
     this.order.sort(this.cmp);
     const n = this.lights.length;
