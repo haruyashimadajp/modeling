@@ -6,7 +6,6 @@ import { EYE, FLOOR_H, HALF } from './types';
 import { coreFrame } from './circulation';
 
 const yawTo = (dx: number, dz: number) => Math.atan2(-dx, -dz);
-const pitchTo = (dy: number, dist: number) => Math.atan2(dy, dist);
 
 export function generateViewpoints(layout: Layout, circ: Circulation): Viewpoint[] {
   const S = layout.towers[layout.stairId];
@@ -30,7 +29,7 @@ export function generateViewpoints(layout: Layout, circ: Circulation): Viewpoint
       pos: { x: p.x - sgn * 0.4, y: 0.12 + EYE, z },
       stand: { x: p.x - sgn * 0.4, y: 0.12, z },
       yaw: yawTo(sgn * 0.06, -1),
-      pitch: 0.2,
+      pitch: 0.1,
       fov: 72,
     });
   }
@@ -62,13 +61,13 @@ export function generateViewpoints(layout: Layout, circ: Circulation): Viewpoint
     const px = pool.x0 + (pool.x1 - pool.x0) * (sgn > 0 ? 0.68 : 0.32);
     const tx = fr.doorX + sgn * 1.0;
     const tz = S.rect.z0 + 1.5;
-    const dist = Math.hypot(tx - px, tz - ledgeZ);
     vps.push({
       name: 'courtyard',
       pos: { x: px, y: EYE, z: ledgeZ },
       stand: { x: px, y: 0, z: ledgeZ },
       yaw: yawTo(tx - px, tz - ledgeZ),
-      pitch: pitchTo(5 - EYE, dist) - 0.42,
+      // Nearly level: the frame needs the sign stacks above and their mirror images in the flood below.
+      pitch: -0.08,
       fov: 78,
     });
   }
@@ -92,7 +91,7 @@ export function generateViewpoints(layout: Layout, circ: Circulation): Viewpoint
       pos: { x: bx, y: y + EYE, z },
       stand: { x: bx, y, z },
       yaw: yawTo(fx - bx, R.rect.z0 - 8 - z),
-      pitch: -0.03,
+      pitch: 0.03,
       fov: 74,
     });
   }
@@ -102,13 +101,15 @@ export function generateViewpoints(layout: Layout, circ: Circulation): Viewpoint
     const p = mark('bridge');
     const bw = circ.walkways.find((w) => w.kind === 'bridge' && w.route)!;
     const ex = sgn > 0 ? bw.rect.x0 - 0.05 : bw.rect.x1 + 0.05;
-    const gz = (R.rect.z1 + S.rect.z0) / 2;
+    // Toward the rooftop-tower rail, yawed ~20 degrees so the stair tower's gap face (with its lit sign stack)
+    // rakes across the frame, pitched down to show the lamp-lit floor.
+    const gz = (R.rect.z1 + S.rect.z0) / 2 - 0.4;
     vps.push({
       name: 'bridge',
       pos: { x: ex, y: p.y + EYE, z: gz },
       stand: { x: (bw.rect.x0 + bw.rect.x1) / 2, y: p.y, z: gz },
-      yaw: yawTo(-sgn, 0.0),
-      pitch: -0.5,
+      yaw: yawTo(-sgn, 0.36),
+      pitch: -0.68,
       fov: 78,
     });
   }

@@ -90,7 +90,10 @@ export function generateCity(opts: GenOptions, progress: Progress = () => undefi
   h = fnv(h, new Uint8Array(collider.buffer));
   h = fnv(h, new Uint8Array(new Float32Array(water).buffer));
   h = fnv(h, new Uint8Array(backdrop.boxes.buffer));
-  h = fnv(h, new TextEncoder().encode(JSON.stringify({ layout, circulation, viewpoints, lights, heroLights })));
+  // Floats are rounded to 1e-5 before hashing: Math.atan2/hypot results can differ in the last ulp between
+  // V8 builds (Node vs Chromium), which only affects viewpoint angles, never the city.
+  const round = (_k: string, v: unknown) => (typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 1e5) / 1e5 : v);
+  h = fnv(h, new TextEncoder().encode(JSON.stringify({ layout, circulation, viewpoints, lights, heroLights }, round)));
 
   let verts = 0;
   let tris = 0;

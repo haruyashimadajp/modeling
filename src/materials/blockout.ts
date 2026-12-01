@@ -34,12 +34,13 @@ const ROUGH: Record<number, number> = {
   [MAT.TARP]: 0.6,
   [MAT.WATER_BED]: 0.3,
 };
+// Capped at ~2.5x so the blanks keep their hue through the tone mapper (Phase 4 SDF neon replaces them).
 const EMISSIVE: Record<number, RGB> = {
-  [MAT.EMISSIVE_GREEN]: [1.6, 4.0, 1.9],
-  [MAT.EMISSIVE_WARM]: [4.0, 2.6, 1.3],
-  [MAT.EMISSIVE_CYAN]: [0.5, 2.6, 3.2],
-  [MAT.EMISSIVE_MAGENTA]: [3.2, 0.5, 1.7],
-  [MAT.EMISSIVE_AMBER]: [4.5, 2.2, 0.5],
+  [MAT.EMISSIVE_GREEN]: [1.1, 2.6, 1.25],
+  [MAT.EMISSIVE_WARM]: [2.5, 1.6, 0.8],
+  [MAT.EMISSIVE_CYAN]: [0.35, 1.9, 2.5],
+  [MAT.EMISSIVE_MAGENTA]: [2.5, 0.38, 1.3],
+  [MAT.EMISSIVE_AMBER]: [2.6, 1.25, 0.28],
 };
 
 export function createBlockoutMaterial(): THREE.MeshStandardNodeMaterial {

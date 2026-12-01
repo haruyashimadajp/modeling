@@ -148,6 +148,36 @@ Fixed:
 Not fixed / deferred (see Known issues): AO cost scaling (Phase 2/3), TRAA ghosting on reflections (Phase 2/4),
 Safari float determinism, no-op preset flags.
 
+### Review round 2 (Phase 1)
+
+Findings: Reviewer A (art) 0 critical, 6 major, 5 minor; Reviewer B (engineering) 0 critical, 1 major, 7 minor.
+(Both reviewers hit an API usage limit mid-run and were resumed after the reset.)
+Fixed:
+- [A maj] Browser vs Node hash differed on seeds 2 and 4 -> Math.atan2/hypot differ in the last ulp between Node's
+  and Chromium's V8 (only viewpoint angles); floats in the hashed JSON are rounded to 1e-5.
+- [A maj] Courtyard reflection worked only on seed 1 -> camera nearly level (pitch -0.08); courtyard faces get
+  denser sign stacks starting at 2.8 m and all signs below 10 m are lit; test:gen now projects each source's
+  mirror image and requires >= 6 inside the pool and the frame (19-36 on seeds 1-16).
+- [A maj] Stairwell dark on seed 2 (dead tube in view) -> tubes on floors 0-2 never die.
+- [A maj] Collapse spot hard disc / blown fixture -> fixture on the stair tower wall above and behind the
+  viewpoint (out of frame), 0.36 rad soft cone aimed at the cross-section, reach clamped to courtyard width + 8 m.
+- [A maj] Entry ground dead -> sodium wall lamp on the alley-mouth corner, lit ground-floor shopfront panels in the
+  first alley segment (placeholders for Phase 3 shopfronts), pitch +0.1.
+- [A maj] Bridge without midground -> camera toward the rooftop-tower rail, yawed ~20 degrees so the stair tower's
+  gap face (always-lit sign stack) rakes across the frame, pitch -0.68 to include the lamp-lit gap floor.
+- [A min] Sign blanks capped at ~2.5x so hues survive tone mapping; rooftop pitch +0.03.
+- [B maj] Invisible 2.6 m rail/parapet colliders darkened the baked AO -> ColliderBuilder keeps a separate
+  visible-occluder list (`invisible()` scope: boundary walls, parapet extensions, see-through rails); AO is baked
+  against it. Bridge deck AO 44 -> 144/255; test:gen asserts >= 60.
+- [B min] Shadow camera layers enableAll (static map no longer depends on which camera triggers it); jumpFuzz
+  tracks the lowest height and kill-plane respawns from every elevated route point outside the core; shoot.mjs
+  fails if the Node hash can't be computed or the page reports none, density read from PRESETS; light pool no
+  longer duplicates a light during a fade, no Sets/closures per reselect; stair-well rail colliders 2 m and
+  invisible (ends trimmed so they don't intrude on landings); chunk-size deviation logged; normals and water
+  rects included in the hash.
+Deferred (minor, later phases): stairwell khaki under green light (Phase 2 tile), bookcase-regular collapse floors
+(Phase 6), flat walls away from lights (Phase 4 irradiance), sparse antennas on some seeds (Phase 6 overgrowth).
+
 ### Acceptance (Phase 1)
 
 - Walk from `entry` to `rooftop`: **done**. `npm run test:gen` makes the real PlayerController (capsule + ground

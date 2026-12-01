@@ -134,6 +134,33 @@ function emissivesInView(city: CityData): Record<string, number> {
   return out;
 }
 
+/** Lit sources whose mirror image in the courtyard flood lands inside the pool and inside the courtyard frame. */
+function reflectedInCourtyard(city: CityData): number {
+  const v = city.viewpoints.find((x) => x.name === 'courtyard')!;
+  const pool = city.layout.courtyard.pool;
+  const wy = city.layout.courtyard.waterY;
+  const fy = Math.tan((v.fov * Math.PI) / 360);
+  const fx = fy * (16 / 9);
+  const cy = Math.cos(v.yaw), sy = Math.sin(v.yaw), cp = Math.cos(v.pitch), sp = Math.sin(v.pitch);
+  let n = 0;
+  for (const l of city.lights) {
+    const my = 2 * wy - l.pos.y; // mirrored source
+    const dx = l.pos.x - v.pos.x, dy = my - v.pos.y, dz = l.pos.z - v.pos.z;
+    if (dx * dx + dz * dz > 40 * 40) continue;
+    const x1 = cy * dx - sy * dz;
+    const z1 = sy * dx + cy * dz;
+    const y2 = cp * dy + sp * z1;
+    const z2 = -sp * dy + cp * z1;
+    if (z2 >= -0.1 || Math.abs(x1 / -z2) > fx || Math.abs(y2 / -z2) > fy) continue;
+    // where the eye->mirror ray crosses the water
+    const t = (v.pos.y - wy) / (v.pos.y - my);
+    const hx = v.pos.x + dx * t;
+    const hz = v.pos.z + dz * t;
+    if (hx > pool.x0 && hx < pool.x1 && hz > pool.z0 && hz < pool.z1) n++;
+  }
+  return n;
+}
+
 const MIN_EMISSIVE: Record<string, number> = { entry: 8, market: 6, courtyard: 8, collapse: 3, bridge: 1, stairwell: 1, rooftop: 1 };
 
 let fail = 0;
@@ -170,6 +197,9 @@ for (const seed of seeds) {
   if (tp) problems.push(`teleport: ${tp}`);
   const em = emissivesInView(a);
   for (const [k, n] of Object.entries(em)) if (n < (MIN_EMISSIVE[k] ?? 0)) problems.push(`only ${n} lit sources in the ${k} view`);
+  const refl = reflectedInCourtyard(a);
+  em.reflected = refl;
+  if (refl < 6) problems.push(`only ${refl} lit sources reflected in the courtyard pool`);
   const tag = problems.length ? 'FAIL' : 'ok  ';
   console.log(`${tag} seed ${seed}: hash ${a.hash}, towers ${a.stats.towers}+${a.stats.annexes}, tris ${a.stats.triangles}, chunks ${a.stats.chunks}, gen ${a.stats.ms_total} ms, walk ${w.seconds.toFixed(0)} s sim: ${w.msg}; lit in view ${JSON.stringify(em)}`);
   for (const pr of problems) console.log('     ' + pr);
