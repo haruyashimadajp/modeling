@@ -161,12 +161,14 @@ Fixed:
   denser sign stacks starting at 2.8 m and all signs below 10 m are lit; test:gen now projects each source's
   mirror image and requires >= 6 inside the pool and the frame (19-36 on seeds 1-16).
 - [A maj] Stairwell dark on seed 2 (dead tube in view) -> tubes on floors 0-2 never die.
-- [A maj] Collapse spot hard disc / blown fixture -> fixture on the stair tower wall above and behind the
-  viewpoint (out of frame), 0.36 rad soft cone aimed at the cross-section, reach clamped to courtyard width + 8 m.
+- [A maj] Collapse spot hard disc / blown fixture -> replaced by two salvage floodlights on tripods 3 m in front
+  of the cross-section, aimed up at the slabs (only the first casts shadows); the cones land on the section
+  and only fall off softly on the neighbouring facades.
 - [A maj] Entry ground dead -> sodium wall lamp on the alley-mouth corner, lit ground-floor shopfront panels in the
   first alley segment (placeholders for Phase 3 shopfronts), pitch +0.1.
-- [A maj] Bridge without midground -> camera toward the rooftop-tower rail, yawed ~20 degrees so the stair tower's
-  gap face (always-lit sign stack) rakes across the frame, pitch -0.68 to include the lamp-lit gap floor.
+- [A maj] Bridge without midground -> camera toward the rooftop-tower rail, yawed ~15 degrees, pitch -0.62; sign
+  stacks on both gap faces spread evenly over the full canyon height (stair-tower face always lit), so the view
+  reads as a canyon of signs receding to the lamp-lit floor.
 - [A min] Sign blanks capped at ~2.5x so hues survive tone mapping; rooftop pitch +0.03.
 - [B maj] Invisible 2.6 m rail/parapet colliders darkened the baked AO -> ColliderBuilder keeps a separate
   visible-occluder list (`invisible()` scope: boundary walls, parapet extensions, see-through rails); AO is baked

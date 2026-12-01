@@ -48,11 +48,12 @@ async function buildCity(
   // AO x sky-visibility term (surf.y) takes it away in alleys and gaps, so light comes in pools from lamps.
   scene.add(new THREE.HemisphereLight(new THREE.Color(0.07, 0.075, 0.13), new THREE.Color(0.006, 0.01, 0.024), 0.95));
   const pool = new LightPool(city.lights, preset.maxLights, scene, 1);
-  for (const h of city.heroLights) {
+  city.heroLights.forEach((h, i) => {
     const sp = new THREE.SpotLight(new THREE.Color(...h.color), h.intensity, h.distance, h.angle, h.penumbra, 2);
     sp.position.set(h.pos.x, h.pos.y, h.pos.z);
     sp.target.position.set(h.target.x, h.target.y, h.target.z);
-    sp.castShadow = preset.shadowMapSize > 0;
+    // Shadow budget: only the first hero light casts.
+    sp.castShadow = preset.shadowMapSize > 0 && i === 0;
     sp.shadow.mapSize.set(preset.shadowMapSize, preset.shadowMapSize);
     sp.shadow.bias = -0.0004;
     sp.shadow.normalBias = 0.02;
@@ -63,7 +64,7 @@ async function buildCity(
     sp.shadow.camera.layers.enableAll();
     sp.shadow.needsUpdate = true;
     scene.add(sp, sp.target);
-  }
+  });
   // Reflection budget: the planar reflector's virtual camera only sees layer 0. Chunks far from the
   // courtyard and the backdrop go to layer 1 (main camera sees 0 and 1), so the mirror pass skips them.
   camera.layers.enable(1);

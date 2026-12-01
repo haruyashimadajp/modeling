@@ -108,8 +108,8 @@ export function generateViewpoints(layout: Layout, circ: Circulation): Viewpoint
       name: 'bridge',
       pos: { x: ex, y: p.y + EYE, z: gz },
       stand: { x: (bw.rect.x0 + bw.rect.x1) / 2, y: p.y, z: gz },
-      yaw: yawTo(-sgn, 0.36),
-      pitch: -0.68,
+      yaw: yawTo(-sgn, 0.26),
+      pitch: -0.62,
       fov: 78,
     });
   }

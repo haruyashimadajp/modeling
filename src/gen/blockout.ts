@@ -901,15 +901,18 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
       let a = f.a0 + tr.range(0.3, 1.2);
       while (a < f.a1 - 0.8) {
         const blade = tr.chance(f.kind === 'alley' ? 0.85 : f.kind === 'gap' ? 0.5 : 0.65);
-        const rows = blade ? tr.int(1, f.kind === 'gap' ? 5 : 3) : tr.int(1, 2);
+        const rows = f.kind === 'gap' ? 6 : blade ? tr.int(1, 3) : tr.int(1, 2);
         let y = f.kind === 'courtyard' ? tr.range(2.8, 4.0) : tr.range(3.2, 5.0);
+        // Gap faces: stacks spread over the whole canyon height so the bridge view sees signs at every depth.
+        const gapStep = f.kind === 'gap' ? (Math.min(t.height, layout.towers[layout.rooftopId].height) - 6) / 5 : 0;
+        if (f.kind === 'gap') y = tr.range(3.2, 3.2 + gapStep);
         let wdtUsed = 0;
         for (let k = 0; k < rows; k++) {
           const h = blade ? tr.range(1.8, 4.2) : tr.range(0.7, 1.2);
           const wdt = blade ? tr.range(0.7, 1.1) : tr.range(1.8, 3.2);
           wdtUsed = Math.max(wdtUsed, wdt);
           const y1 = y + h;
-          if (y1 > Math.min(t.height - 1, f.kind === 'gap' ? 30 : 16)) break;
+          if (y1 > Math.min(t.height - 1, f.kind === 'gap' ? layout.towers[layout.rooftopId].height - 2 : 16)) break;
           const blocked =
             cantileverDepth(t, f.face, a, y - 0.3, y1 + 0.5) > 0 ||
             (isStairDoorFace && (a < core.rect.z1 + 0.4 || (y < cw.y + 2.6 && y1 > cw.y - 0.6)));
@@ -917,7 +920,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
           // and the bridge view are composed around them.
           const mustLight = (f.kind === 'courtyard' && y < 10) || (f.kind === 'gap' && t === S);
           if (!blocked) sign(f, a, y, blade, h, wdt, mustLight || tr.chance(0.88 * alive));
-          y = y1 + tr.range(0.7, 2.6);
+          y = f.kind === 'gap' ? y + gapStep : y1 + tr.range(0.7, 2.6);
         }
         const dense = f.kind === 'courtyard' ? 0.65 : 1;
         a += (blade ? tr.range(0.9, 2.2) : wdtUsed + tr.range(0.6, 1.8)) * dense;
@@ -1037,31 +1040,37 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     }
   }
 
-  // Hero light for the collapse: a work floodlight on the stair tower above the catwalk end, raking the
-  // cross-section across the courtyard.
+  // Hero lights for the collapse (see below).
   const heroLights: HeroLight[] = [];
   {
-    const cw = circ.walkways.find((w) => w.kind === 'catwalk')!;
-    const doorE = core.doorFace === 'E';
-    // Mounted on the stair tower wall above and behind the catwalk viewpoint (out of frame), raking only the
-    // collapse face across the courtyard: narrow cone, soft edge, reach clamped to the courtyard.
-    const wallX = doorE ? cw.rect.x0 : cw.rect.x1;
-    const fx = wallX + (doorE ? 0.35 : -0.35);
-    const fz = cw.rect.z1 - 0.2;
-    const fy = cw.y + 4.2;
-    mb.beam([wallX, fy + 0.1, fz], [fx, fy + 0.1, fz], 0.06, 0.06, MAT.METAL);
-    mb.box(fx - 0.18, fy - 0.2, fz - 0.18, fx + 0.18, fy + 0.1, fz + 0.18, MAT.METAL);
-    const faceX = C.collapse!.face === 'W' ? C.rect.x0 + 1.5 : C.rect.x1 - 1.5;
-    const courtW = court.rect.x1 - court.rect.x0;
-    heroLights.push({
-      name: 'collapse',
-      pos: { x: fx + (doorE ? 0.25 : -0.25), y: fy - 0.25, z: fz },
-      target: { x: faceX, y: cw.y + 3, z: (C.rect.z0 + C.rect.z1) / 2 },
-      color: [1.0, 0.78, 0.55],
-      intensity: 900,
-      distance: courtW + 8,
-      angle: 0.36,
-      penumbra: 1.0,
+    // Salvage floodlights on tripods in front of the cross-section, aimed up at the slabs from close range:
+    // the cones land on the section instead of spilling hard edges onto the neighbouring facades.
+    const W = C.collapse!.face === 'W';
+    const out = W ? -1 : 1; // from the face into the courtyard
+    const faceX = W ? C.rect.x0 : C.rect.x1;
+    const hTop = (C.collapse!.intactFloors + 1) * FLOOR_H;
+    const tr = new Rng(layout.seed, 7000);
+    const zs = [0.28, 0.72].map((f) => C.rect.z0 + rectD(C.rect) * f);
+    zs.forEach((z, i) => {
+      const sx = faceX + out * tr.range(2.6, 3.4);
+      const base = sx > pool.x0 && sx < pool.x1 && z > pool.z0 && z < pool.z1 ? fy : 0;
+      const top = base + 2.4;
+      for (const [dx, dz] of [[0.5, 0], [-0.25, 0.43], [-0.25, -0.43]]) mb.beam([sx + dx, base, z + dz], [sx, top, z], 0.04, 0.04, MAT.METAL);
+      mb.box(sx - 0.22, top, z - 0.3, sx + 0.22, top + 0.4, z + 0.3, MAT.METAL);
+      mb.box(W ? sx - 0.232 : sx + 0.22, top + 0.06, z - 0.24, W ? sx - 0.22 : sx + 0.232, top + 0.34, z + 0.24, MAT.EMISSIVE_WARM, { skip: [W ? 'px' : 'nx'] });
+      const lp = { x: sx - out * 0.3, y: top + 0.2, z };
+      const tY = Math.min(hTop - 2, 6 + i * 4 + tr.range(0, 3));
+      const dist = Math.hypot(faceX - lp.x, tY - lp.y);
+      heroLights.push({
+        name: `collapse-${i}`,
+        pos: lp,
+        target: { x: faceX - out * 2.5, y: tY, z: z + (i === 0 ? -1 : 1) },
+        color: [1.0, 0.8, 0.6],
+        intensity: 9 * dist * dist,
+        distance: hTop + 6,
+        angle: 0.62,
+        penumbra: 1.0,
+      });
     });
   }
 
