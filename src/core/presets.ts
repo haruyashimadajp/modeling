@@ -4,8 +4,10 @@ import type { PresetName } from './params';
 
 export interface Preset {
   name: PresetName | 'photo';
-  /** Internal render resolution relative to the canvas (device pixels). */
+  /** Internal render resolution relative to the canvas (device pixels). Upper bound; see targetPixels. */
   resolutionScale: number;
+  /** Target internal pixel count (0 = no target). Scale = min(resolutionScale, sqrt(target / devicePixels)). */
+  targetPixels: number;
   /** Cap on devicePixelRatio. */
   maxPixelRatio: number;
   /** Lower bound for dynamic resolution (walk mode). */
@@ -26,30 +28,43 @@ export interface Preset {
   backdropDensity: number;
   /** Tone-mapping exposure. */
   exposure: number;
+  /** Feature flags for later phases (wired as they are implemented). */
+  ssr: boolean;
+  gtao: boolean;
+  grade: boolean;
+  grain: boolean;
 }
 
+// Low is the headless "key-art check" preset (Phase 4 acceptance is judged at Low): small resolution,
+// no froxel fog, few particles, but it keeps one shadowed light and the screen-space passes once they exist.
 const low: Preset = {
   name: 'low',
   resolutionScale: 1,
+  targetPixels: 0,
   maxPixelRatio: 1,
   minResolutionScale: 1,
   dynamicResolution: false,
   taa: true,
   bloom: true,
-  bloomStrength: 0.6,
-  bloomRadius: 0.4,
-  bloomThreshold: 0.6,
-  maxLights: 12,
-  shadowMapSize: 0,
+  bloomStrength: 0.35,
+  bloomRadius: 0.25,
+  bloomThreshold: 0.9,
+  maxLights: 24,
+  shadowMapSize: 1024,
   volumetricFog: false,
   backdropDensity: 0.5,
   exposure: 1.0,
+  ssr: true,
+  gtao: true,
+  grade: true,
+  grain: false,
 };
 
 const medium: Preset = {
   ...low,
   name: 'medium',
-  resolutionScale: 0.75,
+  resolutionScale: 1,
+  targetPixels: 1920 * 1080,
   maxPixelRatio: 2,
   minResolutionScale: 0.5,
   dynamicResolution: true,
@@ -57,12 +72,14 @@ const medium: Preset = {
   shadowMapSize: 1024,
   volumetricFog: true,
   backdropDensity: 1,
+  grain: true,
 };
 
 const high: Preset = {
   ...medium,
   name: 'high',
   resolutionScale: 1,
+  targetPixels: 2560 * 1440,
   minResolutionScale: 0.6,
   maxLights: 256,
   shadowMapSize: 2048,
@@ -74,6 +91,7 @@ export const PHOTO: Preset = {
   ...high,
   name: 'photo',
   resolutionScale: 1,
+  targetPixels: 0,
   minResolutionScale: 1,
   dynamicResolution: false,
   maxLights: 512,

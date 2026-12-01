@@ -7,20 +7,29 @@ export interface RendererInfo {
   backend: 'webgpu' | 'webgl2';
 }
 
+export const TONE_MAPPINGS: Record<AppParams['tm'], THREE.ToneMapping> = {
+  neutral: THREE.NeutralToneMapping,
+  agx: THREE.AgXToneMapping,
+  aces: THREE.ACESFilmicToneMapping,
+};
+
 export async function createRenderer(params: AppParams, preset: Preset, container: HTMLElement): Promise<RendererInfo> {
   const renderer = new THREE.WebGPURenderer({
     antialias: false, // TAA handles AA; MSAA would multiply tile memory on Apple GPUs.
     forceWebGL: params.webgl,
     powerPreference: 'high-performance',
-    trackTimestamp: params.debug,
-    // In shot mode we read the canvas back via the compositor; keep the drawing buffer.
+    // Needed for the stats overlay and (Phase 8) GPU-time driven dynamic resolution.
+    trackTimestamp: params.debug || preset.dynamicResolution,
+    // Reversed-Z: near 0.05 / far 2000 m with posters and decals needs the precision.
+    // WebGL2 fallback needs EXT_clip_control for it; keep it off there.
+    reversedDepthBuffer: !params.webgl,
     alpha: false,
   });
   await renderer.init();
   const backend = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'webgpu' : 'webgl2';
   applyPixelRatio(renderer, preset, params.scale);
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.toneMapping = THREE.AgXToneMapping;
+  renderer.toneMapping = TONE_MAPPINGS[params.tm];
   renderer.toneMappingExposure = preset.exposure;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = preset.shadowMapSize > 0;
@@ -29,7 +38,18 @@ export async function createRenderer(params: AppParams, preset: Preset, containe
   return { renderer, backend };
 }
 
-export function applyPixelRatio(renderer: THREE.WebGPURenderer, preset: Preset, override: number | null): void {
+/** Internal resolution: device pixels capped by maxPixelRatio, then scaled to the preset's pixel target. */
+export function internalScale(preset: Preset, override: number | null, cssW: number, cssH: number): number {
   const dpr = Math.min(window.devicePixelRatio || 1, preset.maxPixelRatio);
-  renderer.setPixelRatio(dpr * (override ?? preset.resolutionScale));
+  if (override !== null) return dpr * override;
+  let scale = preset.resolutionScale;
+  if (preset.targetPixels > 0) {
+    const devicePixels = cssW * cssH * dpr * dpr;
+    scale = Math.min(scale, Math.sqrt(preset.targetPixels / Math.max(1, devicePixels)));
+  }
+  return dpr * scale;
+}
+
+export function applyPixelRatio(renderer: THREE.WebGPURenderer, preset: Preset, override: number | null): void {
+  renderer.setPixelRatio(internalScale(preset, override, window.innerWidth, window.innerHeight));
 }

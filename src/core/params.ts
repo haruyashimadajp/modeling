@@ -22,6 +22,10 @@ export interface AppParams {
   scale: number | null;
   /** 'city' (default) or 'test' (Phase 0 renderer test scene). */
   scene: 'city' | 'test';
+  /** Tone mapping operator: neutral (default), agx, aces. */
+  tm: 'neutral' | 'agx' | 'aces';
+  /** Shot mode only: let simulation time run (to check TAA under motion). */
+  motion: boolean;
 }
 
 function parseIntSafe(v: string | null, fallback: number): number {
@@ -49,9 +53,11 @@ export function readParams(search: string = window.location.search): AppParams {
     debug: flag('debug'),
     shot: flag('shot'),
     webgl: flag('webgl'),
-    time: Number(q.get('time') ?? '12.5') || 12.5,
-    frames: Math.max(1, parseIntSafe(q.get('frames'), 24)),
+    time: Number.isFinite(Number(q.get('time') ?? 'x')) ? Number(q.get('time')) : 12.5,
+    frames: Math.max(1, parseIntSafe(q.get('frames'), 64)),
     scale,
     scene: q.get('scene') === 'test' ? 'test' : 'city',
+    tm: q.get('tm') === 'agx' ? 'agx' : q.get('tm') === 'aces' ? 'aces' : 'neutral',
+    motion: flag('motion'),
   };
 }

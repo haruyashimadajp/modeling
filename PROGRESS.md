@@ -14,6 +14,30 @@ Status: done.
 - `tools/shoot.mjs`: Playwright screenshot tool; headless WebGPU on SwiftShader proven (see README for flags).
 - Test scene: `?scene=test`, screenshot in `docs/shots/phase-0/test.jpg`.
 
+### Review round 1 (Phase 0)
+
+Findings: Reviewer A (art) 1 critical, 5 major, 5 minor; Reviewer B (engineering) 5 major, 11 minor.
+Fixed:
+- AgX washing out neon -> Neutral default + `?tm=` switch + hue chart in the test scene.
+- No dithering -> triangular ±1 LSB dither after tone mapping/sRGB.
+- Bloom haze lifting blacks -> soft-knee threshold 0.9, weighted mips (tight core, faint tail), strength 0.35.
+- TAA untested under motion/thin geometry -> test scene has a fan of thin catenary wires, a moving emissive bar
+  and `?motion=1` (shot mode with running time + orbiting camera).
+- Shots not converged -> default 64 frames.
+- Low preset vs Phase 4 acceptance -> Low keeps a shadowed light and has ssr/gtao/grade/grain flags.
+- Resolution model -> target pixel counts per preset.
+- Post chain not extensible -> outputColorTransform off, explicit renderOutput, display stages, `rebuild()`.
+- Silent shoot failures -> page reports window errors/unhandled rejections/device loss to `__shot.error`;
+  shoot fails a view on console errors, page errors or an all-black frame; per-view try/finally; server
+  teardown on launch failure.
+- City views silently rendering the test scene -> error "city not implemented" until Phase 1.
+- Two exposure controls -> one (`renderer.toneMappingExposure`). `?time=0` parsing. JPEG re-encoded from one PNG
+  buffer (loop stops after ready, so every capture is the same frame). Loading overlay hidden in shot mode.
+- Stats resolve render + compute timestamp pools; timestamps also tracked when dynamic resolution is on.
+- Shadow-casting light in the test scene; High preset run as part of the checks. DPR change listener.
+Deferred (logged under Known issues): dynamic resolution needs a TRAA fork; velocity attachment format;
+per-pass GPU timing (Phase 8).
+
 ### Acceptance
 
 - "A test scene screenshot is produced from the container": done (WebGPU backend and WebGL2 fallback both render).
@@ -23,11 +47,20 @@ Status: done.
 - Headless path is real WebGPU (SwiftShader Vulkan) rather than the WebGL2 fallback, so compute and storage
   buffers can be exercised in the container. WebGL2 fallback is still kept working for Low.
 - No MSAA: TRAA does anti-aliasing (MSAA multiplies tile memory on Apple GPUs).
-- Tone mapping: AgX (renderer output transform at the end of the RenderPipeline).
+- Tone mapping: **Neutral** by default (`?tm=agx|aces` to compare). On the emissive hue chart in the test scene
+  AgX (no look) turns cyan/magenta/amber neon into pastels; Neutral keeps the §3.4 palette saturated.
+- `outputColorTransform = false`: tone mapping runs explicitly via `renderOutput()` so display-referred stages
+  (blue-black lift now, LUT/grain/vignette/CA later, dither last) run after it.
+- Presets are defined by a target internal pixel count (Medium ~1080p, High ~1440p), not a DPR multiplier.
+- Low preset is the headless key-art check preset (PLAN Phase 4 is judged at Low): it keeps one shadowed light
+  (1024) and will enable SSR/GTAO once they exist; it drops froxel fog and particle counts instead.
+- Reversed-Z depth on WebGPU (off on the WebGL2 fallback).
+- Shots default to 64 frames (TRAA Halton cycle converged; 24 frames left stair-stepping on edges).
 
 ## Deviations
 
-(none yet)
+- `tools/shoot.mjs` writes PNGs to `tmp/shots/` (gitignored) and only writes `docs/shots/phase-N/*.jpg` when
+  `--phase=N` is passed (PLAN §8 implies it writes to docs directly). Reason: keep review iterations out of git.
 
 ## Review
 
@@ -35,4 +68,9 @@ Status: done.
 
 ## Known issues
 
-(none yet)
+- Dynamic resolution (Phase 8): r187 TRAANode computes jitter from the drawing-buffer size and only copies depth
+  history when sizes match, so neither `setPixelRatio` (resets history, reallocates targets) nor
+  `PassNode.setResolutionScale` works with it. Plan: fork TRAANode to jitter at pass resolution and upsample to
+  a fixed-size output, with ping-pong history instead of two full-res copies per frame.
+- The velocity MRT attachment inherits RGBA16F (8 B/px for 2 channels); try RG16F when tuning bandwidth (Phase 8).
+- Per-pass GPU timings are not broken out yet (Phase 8).

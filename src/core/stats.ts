@@ -1,4 +1,5 @@
-// On-screen stats overlay (?debug=1): fps, frame ms, GPU ms, draw calls, triangles, light count.
+// On-screen stats overlay (?debug=1): fps, frame ms, GPU ms (render + compute), draw calls, triangles, lights.
+// Per-pass GPU timings are Phase 8.
 
 import type * as THREE from 'three/webgpu';
 
@@ -8,9 +9,9 @@ export class StatsOverlay {
   private acc = 0;
   private fps = 0;
   private frameMs = 0;
-  private gpuMs: number | null = null;
+  private gpuMs: { render: number | null; compute: number | null } = { render: null, compute: null };
   private lastUpdate = 0;
-  private pendingGpu = false;
+  private pending = false;
   extra: Record<string, string | number> = {};
 
   constructor(private renderer: THREE.WebGPURenderer, private backend: string, private presetName: string) {
@@ -19,20 +20,26 @@ export class StatsOverlay {
     document.body.appendChild(this.el);
   }
 
+  private get tracking(): boolean {
+    return (this.renderer.backend as unknown as { trackTimestamp?: boolean }).trackTimestamp === true;
+  }
+
   frame(dtMs: number, lightCount: number): void {
     this.frames++;
     this.acc += dtMs;
     const now = performance.now();
-    if (!this.pendingGpu && (this.renderer.backend as unknown as { trackTimestamp?: boolean }).trackTimestamp) {
-      this.pendingGpu = true;
-      this.renderer
-        .resolveTimestampsAsync('render')
-        .then((ms) => {
-          if (typeof ms === 'number' && ms > 0) this.gpuMs = ms;
+    if (!this.pending && this.tracking) {
+      this.pending = true;
+      Promise.all([
+        this.renderer.resolveTimestampsAsync('render').catch(() => undefined),
+        this.renderer.resolveTimestampsAsync('compute').catch(() => undefined),
+      ])
+        .then(([r, c]) => {
+          if (typeof r === 'number' && r > 0) this.gpuMs.render = r;
+          if (typeof c === 'number' && c > 0) this.gpuMs.compute = c;
         })
-        .catch(() => undefined)
         .finally(() => {
-          this.pendingGpu = false;
+          this.pending = false;
         });
     }
     if (now - this.lastUpdate < 500) return;
@@ -42,10 +49,11 @@ export class StatsOverlay {
     this.acc = 0;
     this.lastUpdate = now;
     const info = this.renderer.info.render;
+    const g = (v: number | null) => (v === null ? 'n/a' : v.toFixed(2) + ' ms');
     const lines = [
-      `${this.backend} · ${this.presetName}`,
+      `${this.backend} · ${this.presetName} · ${this.renderer.domElement.width}x${this.renderer.domElement.height}`,
       `fps ${this.fps.toFixed(1)}  (${this.frameMs.toFixed(1)} ms)`,
-      `gpu ${this.gpuMs === null ? 'n/a' : this.gpuMs.toFixed(2) + ' ms'}`,
+      `gpu render ${g(this.gpuMs.render)}  compute ${g(this.gpuMs.compute)}`,
       `draws ${info.drawCalls}  tris ${(info.triangles / 1000).toFixed(1)}k`,
       `lights ${lightCount}`,
       ...Object.entries(this.extra).map(([k, v]) => `${k} ${v}`),

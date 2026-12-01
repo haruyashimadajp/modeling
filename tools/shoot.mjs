@@ -2,7 +2,8 @@
 // Render landmark viewpoints to images with headless Chromium.
 //
 //   npm run shoot -- --preset=low --seed=1 [--phase=1] [--views=entry,courtyard] [--scene=test]
-//                    [--width=1280] [--height=720] [--frames=24] [--webgl] [--url=http://localhost:5173]
+//                    [--width=1280] [--height=720] [--frames=64] [--webgl] [--tm=neutral|agx|aces]
+//                    [--extra='k=v&k2=v2'] [--pngdir=dir] [--url=http://localhost:5173]
 //
 // PNGs always go to tmp/shots/ (gitignored). With --phase=N, JPGs (<= ~300 KB) also go to docs/shots/phase-N/.
 // Headless path: Chromium's WebGPU on the SwiftShader Vulkan adapter (software). --webgl uses the WebGL2 fallback.
@@ -36,7 +37,7 @@ const preset = args.preset ?? 'low';
 const seed = args.seed ?? '1';
 const width = Number(args.width ?? 1280);
 const height = Number(args.height ?? 720);
-const frames = args.frames ?? '24';
+const frames = args.frames ?? '64';
 const timeoutMs = Number(args.timeout ?? 900) * 1000;
 const views = args.scene === 'test' ? ['test'] : (args.views ? args.views.split(',') : ALL_VIEWS);
 const pngDir = resolve(root, args.pngdir ?? 'tmp/shots');
@@ -54,17 +55,61 @@ async function startServer() {
 }
 
 const { chromium } = loadPlaywright();
-const server = await startServer();
 const launchArgs = args.webgl
   ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
   : // WebGPU on SwiftShader. ANGLE must also run on Vulkan: with --use-angle=swiftshader the canvas
     // present path destroys the device on the first submit (verified in this container, Chromium 1243).
     ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--enable-unsafe-swiftshader',
      '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-angle=vulkan', '--disable-features=SkiaGraphite'];
-const browser = await chromium.launch({ args: launchArgs, headless: true });
+
+// Console noise that is not a failure.
+const BENIGN = [/GPU stall due to ReadPixels/, /\[vite\]/, /Failed to load resource.*favicon/];
+
+/** Image stats + JPEG re-encode of one PNG buffer, in a blank page (so every JPEG is the same frame). */
+async function analyse(browser, png, maxBytes) {
+  const page = await browser.newPage();
+  try {
+    return await page.evaluate(async ({ b64, maxBytes }) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${b64}`;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.width; c.height = img.height;
+      const g = c.getContext('2d');
+      g.drawImage(img, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height).data;
+      let sum = 0, max = 0;
+      for (let i = 0; i < d.length; i += 4) { const l = (d[i] + d[i + 1] + d[i + 2]) / 3; sum += l; if (l > max) max = l; }
+      const mean = sum / (d.length / 4);
+      let jpeg = null;
+      if (maxBytes) {
+        for (const scale of [1, 0.85, 0.7]) {
+          const o = document.createElement('canvas');
+          o.width = Math.round(img.width * scale); o.height = Math.round(img.height * scale);
+          o.getContext('2d').drawImage(img, 0, 0, o.width, o.height);
+          for (const q of [0.9, 0.84, 0.78, 0.7, 0.6, 0.5]) {
+            const url = o.toDataURL('image/jpeg', q);
+            const b = url.slice(url.indexOf(',') + 1);
+            jpeg = { b64: b, q, scale };
+            if (b.length * 0.75 <= maxBytes) return { mean, max, jpeg };
+          }
+        }
+      }
+      return { mean, max, jpeg };
+    }, { b64: png.toString('base64'), maxBytes });
+  } finally {
+    await page.close();
+  }
+}
+
+let server = null;
+let browser = null;
 let failures = 0;
 try {
+  server = await startServer();
+  browser = await chromium.launch({ args: launchArgs, headless: true });
   for (const view of views) {
+    const tag = `${view}${args.webgl ? '-webgl' : ''}`;
     const q = new URLSearchParams({ preset, seed, shot: '1', frames });
     if (view === 'test') q.set('scene', 'test');
     else q.set('view', view);
@@ -72,49 +117,58 @@ try {
     if (args.debug) q.set('debug', '1');
     if (args.time) q.set('time', args.time);
     if (args.scale) q.set('scale', args.scale);
+    if (args.tm) q.set('tm', args.tm);
     if (args.extra) for (const kv of args.extra.split('&')) { const [k, v] = kv.split('='); q.set(k, v ?? '1'); }
     const url = `${server.url}/?${q}`;
     const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
     const logs = [];
-    page.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
-    page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
+    const errors = [];
+    page.on('console', (m) => {
+      const line = `[${m.type()}] ${m.text()}`;
+      logs.push(line);
+      if (m.type() === 'error' && !BENIGN.some((r) => r.test(line))) errors.push(line);
+    });
+    page.on('pageerror', (e) => { logs.push(`[pageerror] ${e.message}`); errors.push(`[pageerror] ${e.message}`); });
     const t0 = Date.now();
-    await page.goto(url);
-    let state;
     try {
-      await page.waitForFunction(() => window.__shot && (window.__shot.ready || window.__shot.error), null, {
-        timeout: timeoutMs, polling: 500,
-      });
-      state = await page.evaluate(() => window.__shot);
-    } catch (e) {
-      state = { ready: false, error: String(e) };
-    }
-    const secs = ((Date.now() - t0) / 1000).toFixed(1);
-    const tag = `${view}${args.webgl ? '-webgl' : ''}`;
-    writeFileSync(resolve(pngDir, `${tag}.log`), logs.join('\n'));
-    if (!state.ready) {
-      failures++;
-      console.error(`✗ ${tag}: ${state.error} (${secs}s)\n  ${logs.slice(-8).join('\n  ')}`);
-      await page.screenshot({ path: resolve(pngDir, `${tag}-failed.png`) });
-      await page.close();
-      continue;
-    }
-    const png = resolve(pngDir, `${tag}.png`);
-    await page.screenshot({ path: png, type: 'png' });
-    let jpgInfo = '';
-    if (jpgDir) {
-      const jpg = resolve(jpgDir, `${tag}.jpg`);
-      for (const quality of [88, 80, 72, 64, 55, 45]) {
-        await page.screenshot({ path: jpg, type: 'jpeg', quality });
-        if (statSync(jpg).size <= 300 * 1024) break;
+      await page.goto(url);
+      let state;
+      try {
+        await page.waitForFunction(() => window.__shot && (window.__shot.ready || window.__shot.error), null, {
+          timeout: timeoutMs, polling: 500,
+        });
+        state = await page.evaluate(() => window.__shot);
+      } catch (e) {
+        state = { ready: false, error: String(e) };
       }
-      jpgInfo = ` + ${jpg.replace(root + '/', '')} (${Math.round(statSync(jpg).size / 1024)} KB)`;
+      const secs = ((Date.now() - t0) / 1000).toFixed(1);
+      if (!state.ready || state.error || errors.length) {
+        throw new Error(`${state.error ?? 'console errors'} (${secs}s)\n  ${errors.slice(0, 6).join('\n  ')}`);
+      }
+      const png = resolve(pngDir, `${tag}.png`);
+      const buf = await page.screenshot({ path: png, type: 'png' });
+      const a = await analyse(browser, buf, jpgDir ? 300 * 1024 : 0);
+      if (a.max < 8) throw new Error(`frame is black (mean ${a.mean.toFixed(2)}, max ${a.max})`);
+      let jpgInfo = '';
+      if (jpgDir && a.jpeg) {
+        const jpg = resolve(jpgDir, `${tag}.jpg`);
+        writeFileSync(jpg, Buffer.from(a.jpeg.b64, 'base64'));
+        const kb = Math.round(statSync(jpg).size / 1024);
+        jpgInfo = ` + ${jpg.replace(root + '/', '')} (${kb} KB, q${a.jpeg.q}${a.jpeg.scale < 1 ? `, x${a.jpeg.scale}` : ''})`;
+        if (kb > 300) console.warn(`  ! ${tag}: JPEG still ${kb} KB`);
+      }
+      console.log(`✓ ${tag}: ${png.replace(root + '/', '')}${jpgInfo} (${secs}s, mean ${a.mean.toFixed(1)}) ${JSON.stringify(state.info ?? {})}`);
+    } catch (e) {
+      failures++;
+      console.error(`✗ ${tag}: ${e.message ?? e}`);
+      await page.screenshot({ path: resolve(pngDir, `${tag}-failed.png`) }).catch(() => undefined);
+    } finally {
+      writeFileSync(resolve(pngDir, `${tag}.log`), logs.join('\n'));
+      await page.close().catch(() => undefined);
     }
-    console.log(`✓ ${tag}: ${png.replace(root + '/', '')}${jpgInfo} (${secs}s) ${JSON.stringify(state.info ?? {})}`);
-    await page.close();
   }
 } finally {
-  await browser.close();
-  await server.close();
+  if (browser) await browser.close();
+  if (server) await server.close();
 }
 process.exit(failures ? 1 : 0);
