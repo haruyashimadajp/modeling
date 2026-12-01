@@ -19,10 +19,13 @@ Open the URL Vite prints (default `http://localhost:5173/`).
 - `preset=low|medium|high` — quality preset (default `medium`). Photo mode is entered at runtime (Phase 7).
 - `seed=N` — city seed (default `1`). The same seed always gives the same city.
 - `view=entry|market|stairwell|courtyard|collapse|rooftop|bridge` — teleport to a canonical viewpoint.
-- `debug=1` — stats overlay (fps, frame ms, GPU ms via timestamp queries, draw calls, triangles, lights).
+- `debug=1` — stats overlay (fps, frame ms, GPU ms via timestamp queries, draw calls, triangles, lights) and a
+  Tweakpane debug panel (seed + regenerate, viewpoint buttons, exposure, fog density, fly, head bob).
 - `scene=test` — the Phase 0 renderer test scene instead of the city.
 - `webgl=1` — force the WebGL2 fallback backend (only the Low preset is supported there).
 - `scale=0.5` — override the internal resolution scale.
+- `tm=neutral|neutral-stock|agx|aces` — tone mapping operator (default: soft-toe Neutral).
+- `taa=0`, `bloom=0`, `refl=0` — switch individual features off (debugging / A-B comparisons).
 - `shot=1&time=12.5&frames=24` — screenshot mode: frozen simulation time, UI hidden, sets `window.__shot.ready`
   after `frames` frames (used by `tools/shoot.mjs`).
 
@@ -36,7 +39,12 @@ http://localhost:5173/?preset=medium&seed=7
 ### Controls (walk mode)
 
 Click to capture the mouse. `WASD` move, `Shift` run, `Space` jump, mouse look, `Esc` releases the mouse.
-`H` toggles head bob. `F` toggles fly/noclip (debug). `1`–`7` jump to the landmark viewpoints.
+`H` toggles head bob. `F` toggles fly/noclip (`E`/`Q` up/down while flying). `1`–`7` jump to the landmark
+viewpoints (entry, market, stairwell, courtyard, collapse, rooftop, bridge).
+
+The walk to the rooftop: from the street, up the alley, through the market, along the courtyard rim to the green
+stairwell door, up the stairs (the catwalk exit on a low floor looks at the collapse), out across the bridge on
+the upper floor to the rooftop tower.
 
 ## Pinned versions
 
@@ -69,5 +77,14 @@ Other checks:
 
 ```
 npm run typecheck
-npm run test:gen     # determinism (same seed -> identical city hash) and the walk test (entry -> rooftop)
+npm run test:gen -- --seeds=1,2,3   # generator tests in Node (see below)
+npx tsx tools/plan.ts --seed=1 > tmp/plan.svg && node tools/svg2png.mjs tmp/plan.svg tmp/plan.png   # top-down plan
+node tools/contact.mjs tmp/sheet.png tmp/shots/*.png --cols=2 --w=560                            # contact sheet
 ```
+
+`test:gen` checks, per seed: the city hash is identical across two runs; all seven landmarks exist; 5-9 towers;
+the route is walkable by a static capsule-width ray check **and** by the real first-person controller walking
+from `entry` to `rooftop`; running+jumping from every elevated route point never falls; walk-mode teleports to
+every viewpoint land on ground; enough lit sources sit in each viewpoint's frustum (and enough are reflected in
+the courtyard flood); plus one AO-on run that must finish under 15 s. `shoot.mjs` also checks that the browser
+worker produces the same city hash as Node.
