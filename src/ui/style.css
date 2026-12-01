@@ -1,0 +1,16 @@
+html, body { margin: 0; height: 100%; background: #05060a; overflow: hidden; color: #c9d2e0;
+  font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+#app canvas { display: block; width: 100vw; height: 100vh; }
+#loading { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 14px; background: #05060a; z-index: 10; transition: opacity .6s; }
+#loading.done { opacity: 0; pointer-events: none; }
+#loading .title { letter-spacing: .5em; font-size: 14px; color: #ff4fa8; text-shadow: 0 0 12px #ff4fa8aa; }
+#loading .bar { width: 320px; height: 3px; background: #1a1d26; }
+#loading .fill { width: 0; height: 100%; background: linear-gradient(90deg, #22e0ff, #ff4fa8); transition: width .15s; }
+#loading .label { color: #6f7a8e; }
+#stats { position: fixed; left: 8px; top: 8px; white-space: pre; padding: 6px 8px; background: #000a; color: #9ef;
+  pointer-events: none; z-index: 5; border-left: 2px solid #22e0ff; }
+#hint { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); color: #8893a5; background: #0008;
+  padding: 6px 12px; pointer-events: none; z-index: 5; }
+#hint.hidden { display: none; }
+.shot #hint, .shot #stats { display: none; }
