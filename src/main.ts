@@ -58,6 +58,9 @@ async function buildCity(
     sp.shadow.normalBias = 0.02;
     // Static scene: render the shadow map once (otherwise it re-renders for the reflector camera too).
     sp.shadow.autoUpdate = false;
+    // Otherwise the shadow camera copies the layers of whichever camera triggers it first (possibly the
+    // reflector's layer-0-only camera), and layer-1 chunks would never cast.
+    sp.shadow.camera.layers.enableAll();
     sp.shadow.needsUpdate = true;
     scene.add(sp, sp.target);
   }

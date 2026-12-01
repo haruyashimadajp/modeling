@@ -147,10 +147,12 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
   }
   // Invisible boundary so the player stays in the block and on the near side of the street.
   const B = HALF + 3;
-  cb.box(-B - 1, -1, -B - 1, B + 1, 6, -B);
-  cb.box(-B - 1, -1, -B, -B, 6, st.z1 - 1.5);
-  cb.box(B, -1, -B, B + 1, 6, st.z1 - 1.5);
-  cb.box(-B - 1, -1, st.z1 - 1.5, B + 1, 6, st.z1 - 0.5);
+  cb.invisible(() => {
+    cb.box(-B - 1, -1, -B - 1, B + 1, 6, -B);
+    cb.box(-B - 1, -1, -B, -B, 6, st.z1 - 1.5);
+    cb.box(B, -1, -B, B + 1, 6, st.z1 - 1.5);
+    cb.box(-B - 1, -1, st.z1 - 1.5, B + 1, 6, st.z1 - 0.5);
+  });
 
   // ---------------------------------------------------------------------------------------------
   // Sunken flooded courtyard
@@ -230,7 +232,10 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     const emit = (x0: number, z0: number, x1: number, z1: number) => {
       mb.box(x0, y0, z0, x1, y1, z1, mat, { segU: BAY, skip: out > 0 ? [] : ['ny'] });
       // Parapet colliders extend to 2.6 m (invisible) so jumping - even chained off roof boxes - can't clear them.
-      if (collide) cb.box(x0, y0, z0, x1, out < 0 ? Math.max(y1, y0 + 2.6) : y1, z1);
+      if (collide) {
+        cb.box(x0, y0, z0, x1, y1, z1);
+        if (out < 0 && y1 < y0 + 2.6) cb.invisible(() => cb.box(x0, y1, z0, x1, y0 + 2.6, z1));
+      }
     };
     const xCuts = (zLine: number) => all.filter((c) => zLine >= c.z0 - 0.3 && zLine <= c.z1 + 0.3).map((c) => [c.x0, c.x1] as [number, number]);
     const zCuts = (xLine: number) => all.filter((c) => xLine >= c.x0 - 0.3 && xLine <= c.x1 + 0.3).map((c) => [c.z0, c.z1] as [number, number]);
@@ -657,8 +662,13 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
         mb.beam([wb, ym + 1.5 - (1.5 * k) / 3, z], [wb, ym + 1.5 - (1.5 * k) / 3 + railH, z], 0.04, 0.04, MAT.METAL);
       }
       mb.beam([wa, ym + railH, fr.zMid], [wb, ym + railH, fr.zMid], 0.05, 0.05, MAT.METAL);
-      cb.beam([wa, y + 0.5, fr.zLand], [wa, ym + 0.5, fr.zMid], 0.06, railH + 0.2);
-      cb.beam([wb, ym + 0.5, fr.zMid], [wb, y + FLOOR_H + 0.5, fr.zLand], 0.06, railH + 0.2);
+      // Invisible (see-through rails must not occlude AO), 2 m tall so a jump can't clear them.
+      cb.invisible(() => {
+        // Ends trimmed 0.6 m: a sloped box's end face leans ~0.5 m past its endpoint at head height.
+        const dzr = 0.6 * Math.sign(fr.zMid - fr.zLand);
+        cb.beam([wa, y + 1.0 + 0.33, fr.zLand + dzr], [wa, ym + 1.0 - 0.33, fr.zMid - dzr], 0.06, 2.0);
+        cb.beam([wb, ym + 1.0 + 0.33, fr.zMid - dzr], [wb, y + FLOOR_H + 1.0 - 0.33, fr.zLand + dzr], 0.06, 2.0);
+      });
       // Fluorescent tubes: one over each floor landing and each mid landing; some are dead.
       const tubeX0 = inn.x0 + 0.5;
       const tubeX1 = inn.x1 - 0.5;
@@ -709,7 +719,8 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
       mb.beam([p[0], y + railH, p[2]], [q[0], y + railH, q[2]], 0.06, 0.05, MAT.METAL);
       mb.beam([p[0], y + 0.55, p[2]], [q[0], y + 0.55, q[2]], 0.035, 0.035, MAT.METAL);
       // Collider is 2.6 m tall (invisible above the 1.05 m rail): no jump, even chained off a crate, clears it.
-      cb.beam([p[0], y + 1.3, p[2]], [q[0], y + 1.3, q[2]], 0.06, 2.6);
+      // Invisible for the AO bake: the real rail is see-through posts and bars.
+      cb.invisible(() => cb.beam([p[0], y + 1.3, p[2]], [q[0], y + 1.3, q[2]], 0.06, 2.6));
     }
     // Under-deck stringers / brackets.
     if (w.kind === 'bridge') {

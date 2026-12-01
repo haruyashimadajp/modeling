@@ -103,12 +103,15 @@ async function analyse(browser, png, maxBytes) {
 }
 
 // The browser worker must produce the same city as Node (structural hash; AO is excluded from it).
-const DENSITY = { low: 0.5, medium: 1, high: 1.5 };
 let expectedHash = null;
 if (args.scene !== 'test' && !args.nohash) {
   const { spawnSync } = await import('node:child_process');
-  const r = spawnSync('npx', ['tsx', 'tools/gen-hash.ts', String(seed), String(DENSITY[preset] ?? 1)], { cwd: root, encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1' } });
+  const r = spawnSync('npx', ['tsx', 'tools/gen-hash.ts', String(seed), preset], { cwd: root, encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1' } });
   expectedHash = (r.stdout || '').trim().split('\n').pop() || null;
+  if (!expectedHash || !/^[0-9a-f]{8}$/.test(expectedHash)) {
+    console.error(`could not compute the Node hash (pass --nohash to skip):\n${r.stderr}`);
+    process.exit(1);
+  }
   console.log(`node hash for seed ${seed} (${preset}): ${expectedHash}`);
 }
 
@@ -165,7 +168,8 @@ try {
       if (!state.ready || state.error || errors.length) {
         throw new Error(`${state.error ?? 'console errors'} (${secs}s)\n  ${errors.slice(0, 6).join('\n  ')}`);
       }
-      if (expectedHash && state.info?.hash && state.info.hash !== expectedHash) {
+      if (expectedHash && !state.info?.hash) throw new Error('page reported no city hash');
+      if (expectedHash && state.info.hash !== expectedHash) {
         throw new Error(`determinism: browser hash ${state.info.hash} != node hash ${expectedHash}`);
       }
       const png = resolve(pngDir, `${tag}.png`);

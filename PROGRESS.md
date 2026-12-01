@@ -181,6 +181,9 @@ Safari float determinism, no-op preset flags.
 
 - Added `src/world/` (scene assembly: chunk meshes, water, backdrop) which PLAN §7 does not list; `core/` is kept
   to renderer/loop/presets/params/stats as specified.
+- Spatial chunks are 12 m x 24 m (y) x 12 m instead of ~8 m cubes (PLAN §5.1): ~115 chunks instead of ~420, so
+  draw calls stay ~150 at the entry view at Low (incl. reflection + shadow passes) on tile-based GPUs. Phase 8
+  culling may split them again or move to BatchedMesh.
 - Reversed-Z depth is off (it was turned on after Phase 0 review round 1): r187's ReflectorNode computes an
   oblique near plane for standard depth only, so the flood-water reflection rendered empty with reversed Z.
 - Phase 1 includes things PLAN schedules later, as blockout placeholders: emissive sign blanks (Phase 4 replaces

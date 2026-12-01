@@ -170,9 +170,21 @@ export function frameAlong(p: V3, q: V3, upHint: V3): { c: V3; dir: V3; side: V3
 
 export class ColliderBuilder {
   tris: number[] = [];
+  /** Visible occluders only (for the AO bake): invisible extensions, boundaries and see-through rails excluded. */
+  occ: number[] = [];
+  private hidden = false;
+
+  /** Emit collision geometry that is not visible (never occludes AO). */
+  invisible(fn: () => void): void {
+    const prev = this.hidden;
+    this.hidden = true;
+    fn();
+    this.hidden = prev;
+  }
 
   tri(a: V3, b: V3, c: V3): void {
     this.tris.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+    if (!this.hidden) this.occ.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
   }
   quad(p0: V3, p1: V3, p2: V3, p3: V3): void {
     this.tri(p0, p1, p2);
@@ -211,6 +223,9 @@ export class ColliderBuilder {
   }
   finish(): Float32Array {
     return new Float32Array(this.tris);
+  }
+  finishOccluders(): Float32Array {
+    return new Float32Array(this.occ);
   }
 }
 

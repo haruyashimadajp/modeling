@@ -52,22 +52,50 @@ function walk(city: CityData): { ok: boolean; msg: string; seconds: number } {
   return { ok: onRoof, seconds: t, msg: onRoof ? `reached rooftop (y ${p.pos.y.toFixed(2)})` : `ended off the rooftop at ${p.pos.toArray().map((v) => v.toFixed(2))}` };
 }
 
-/** From every elevated route point, run+jump in 16 directions for 3 s: must never drop more than a storey. */
+/**
+ * From every elevated route point outside the stair core (catwalk, bridge, roof), run+jump in 16 directions for
+ * 3 s: the lowest height reached must never be more than a storey below the start, and no kill-plane respawn.
+ */
 function jumpFuzz(city: CityData): string | null {
   const world = new CollisionWorld(city.collider);
-  const m = city.circulation.routeMarks;
-  const starts = [m.collapse, m.bridge, m.rooftop, m.bridge + 1].map((i) => city.circulation.route[i]);
+  const core = city.circulation.core.rect;
+  const starts = city.circulation.route.filter(
+    (p) => p.y > 1 && !(p.x > core.x0 - 0.1 && p.x < core.x1 + 0.1 && p.z > core.z0 - 0.1 && p.z < core.z1 + 0.1),
+  );
   for (const st of starts) {
     for (let k = 0; k < 16; k++) {
       const p = new PlayerController(world);
       p.headBob = false;
       p.teleport(st.x, st.y, st.z);
       p.yaw = (k / 16) * Math.PI * 2;
-      for (let t = 0; t < 90; t++) p.update(1 / 30, { forward: 1, right: 0, run: true, jump: true });
-      if (p.pos.y < st.y - 3.1) return `fell from (${st.x.toFixed(1)}, ${st.y}, ${st.z.toFixed(1)}) heading ${k}/16 to y ${p.pos.y.toFixed(1)}`;
+      let low = p.pos.y;
+      for (let t = 0; t < 90; t++) {
+        const before = p.pos.y;
+        p.update(1 / 30, { forward: 1, right: 0, run: true, jump: true });
+        low = Math.min(low, p.pos.y);
+        if (p.pos.y > before + 5) return `respawned (kill plane) from (${st.x.toFixed(1)}, ${st.y}, ${st.z.toFixed(1)}) heading ${k}/16`;
+      }
+      if (low < st.y - 3.1) return `fell from (${st.x.toFixed(1)}, ${st.y}, ${st.z.toFixed(1)}) heading ${k}/16 to y ${low.toFixed(1)}`;
     }
   }
   return null;
+}
+
+/** Mean baked AO (0-255) on the up-facing deck of the route bridge: walkways must not read as trenches. */
+function bridgeDeckAO(city: CityData): number {
+  const b = city.circulation.walkways.find((w) => w.kind === 'bridge' && w.route)!;
+  let sum = 0;
+  let n = 0;
+  for (const c of city.chunks) {
+    for (let i = 0; i < c.position.length / 3; i++) {
+      const x = c.position[i * 3], y = c.position[i * 3 + 1], z = c.position[i * 3 + 2];
+      if (c.normal[i * 3 + 1] < 0.9 || Math.abs(y - b.y) > 0.01) continue;
+      if (x < b.rect.x0 || x > b.rect.x1 || z < b.rect.z0 || z > b.rect.z1) continue;
+      sum += c.surf[i * 4 + 1];
+      n++;
+    }
+  }
+  return n ? sum / n : 0;
 }
 
 /** Walk-mode teleport to every viewpoint must land on ground near the stand height and stay there. */
@@ -114,7 +142,12 @@ let fail = 0;
   const t0 = Date.now();
   const c = generateCity({ seed: seeds[0], backdropDensity: 1, ao: true });
   const ms = Date.now() - t0;
-  console.log(`AO-on generation seed ${seeds[0]}: ${ms} ms (ao ${c.stats.ms_ao} ms, ${c.stats.vertices} verts), aoHash ${c.aoHash}`);
+  const deck = bridgeDeckAO(c);
+  console.log(`AO-on generation seed ${seeds[0]}: ${ms} ms (ao ${c.stats.ms_ao} ms, ${c.stats.vertices} verts), aoHash ${c.aoHash}, bridge deck AO ${deck.toFixed(1)}`);
+  if (deck < 60) {
+    console.log('FAIL bridge deck AO below 60/255 (invisible colliders occluding?)');
+    fail++;
+  }
   if (ms > 15000) {
     console.log('FAIL generation over 15 s');
     fail++;

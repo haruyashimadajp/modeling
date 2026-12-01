@@ -18,6 +18,8 @@ export class LightPool {
   private want: Int32Array;
   private level: Float32Array;
   private first = true;
+  private chosen: Uint8Array;
+  private kept: Uint8Array;
 
   constructor(private all: Light[], size: number, scene: THREE.Scene, private scale = 1) {
     const n = Math.min(size, all.length);
@@ -32,6 +34,8 @@ export class LightPool {
     this.cur = new Int32Array(n).fill(-1);
     this.want = new Int32Array(n).fill(-1);
     this.level = new Float32Array(n);
+    this.chosen = new Uint8Array(all.length);
+    this.kept = new Uint8Array(all.length);
   }
 
   update(cam: THREE.Vector3, dt: number): void {
@@ -63,6 +67,8 @@ export class LightPool {
     l.distance = src.distance;
   }
 
+  private readonly cmp = (a: number, b: number) => this.scores[b] - this.scores[a];
+
   private select(cam: THREE.Vector3): void {
     this.last.copy(cam);
     const all = this.all;
@@ -73,22 +79,29 @@ export class LightPool {
       const dz = l.pos.z - cam.z;
       this.scores[i] = (l.priority * l.intensity * l.distance * l.distance) / (1 + dx * dx + dy * dy + dz * dz);
     }
-    const sc = this.scores;
-    this.order.sort((a, b) => sc[b] - sc[a]);
+    this.order.sort(this.cmp);
     const n = this.lights.length;
-    // Keep slots whose light is still selected; give the freed slots to the newcomers.
-    const chosen = new Set<number>();
-    for (let i = 0; i < n; i++) chosen.add(this.order[i]);
-    const kept = new Set<number>();
+    // Keep slots whose light is still selected (wanted, or still showing while fading out); give freed slots to
+    // newcomers. Preallocated flag arrays, no Sets.
+    const chosen = this.chosen;
+    const kept = this.kept;
+    chosen.fill(0);
+    kept.fill(0);
+    for (let i = 0; i < n; i++) chosen[this.order[i]] = 1;
     for (let i = 0; i < n; i++) {
       const w = this.want[i];
-      if (w >= 0 && chosen.has(w)) kept.add(w);
-      else this.want[i] = -1;
+      const c = this.cur[i];
+      if (w >= 0 && chosen[w] && !kept[w]) kept[w] = 1;
+      else if (c >= 0 && chosen[c] && !kept[c]) {
+        // The light this slot is fading out is wanted again: keep it here instead of duplicating it elsewhere.
+        this.want[i] = c;
+        kept[c] = 1;
+      } else this.want[i] = -1;
     }
     let slot = 0;
     for (let j = 0; j < n; j++) {
       const k = this.order[j];
-      if (kept.has(k)) continue;
+      if (kept[k]) continue;
       while (slot < n && this.want[slot] >= 0) slot++;
       if (slot >= n) break;
       this.want[slot] = k;

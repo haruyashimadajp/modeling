@@ -54,6 +54,7 @@ export function generateCity(opts: GenOptions, progress: Progress = () => undefi
   const { lights, heroLights, water } = buildBlockout(layout, circulation, mb, cb);
   const chunks = mb.finish();
   const collider = cb.finish();
+  const occluders = cb.finishOccluders();
   lap('geometry');
   progress(0.3, 'colliders');
   const bvh = buildColliderBVH(collider);
@@ -61,7 +62,8 @@ export function generateCity(opts: GenOptions, progress: Progress = () => undefi
   lap('colliders');
   if (opts.ao) {
     progress(0.35, 'ambient occlusion');
-    bakeAO(chunks, bvh, (f) => progress(0.35 + f * 0.55, 'ambient occlusion'));
+    // AO is baked against visible occluders only (not invisible rail/parapet extensions or boundaries).
+    bakeAO(chunks, buildColliderBVH(occluders), (f) => progress(0.35 + f * 0.55, 'ambient occlusion'));
     lap('ao');
   }
   progress(0.92, 'backdrop');
@@ -74,6 +76,7 @@ export function generateCity(opts: GenOptions, progress: Progress = () => undefi
   let hAo = 0x811c9dc5;
   for (const c of chunks) {
     h = fnv(h, new Uint8Array(c.position.buffer));
+    h = fnv(h, new Uint8Array(c.normal.buffer));
     const noAo = c.surf.slice();
     const ao = new Uint8Array(noAo.length / 4);
     for (let i = 0; i < ao.length; i++) {
@@ -85,6 +88,7 @@ export function generateCity(opts: GenOptions, progress: Progress = () => undefi
     h = fnv(h, new Uint8Array(c.index.buffer));
   }
   h = fnv(h, new Uint8Array(collider.buffer));
+  h = fnv(h, new Uint8Array(new Float32Array(water).buffer));
   h = fnv(h, new Uint8Array(backdrop.boxes.buffer));
   h = fnv(h, new TextEncoder().encode(JSON.stringify({ layout, circulation, viewpoints, lights, heroLights })));
 
