@@ -703,7 +703,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
   // Sign blanks on faces fronting open space (blockout for Phase 4 signage) + neon lights.
   {
     const tr = new Rng(layout.seed, 4000);
-    const open: Rect[] = [...layout.alleys, layout.market, court.rect];
+    const open: Rect[] = [...layout.alleys, layout.market, court.rect, layout.bridgeGap];
     const neon: [number, [number, number, number]][] = [
       [MAT.EMISSIVE_CYAN, [0.2, 0.9, 1.0]],
       [MAT.EMISSIVE_MAGENTA, [1.0, 0.2, 0.62]],
@@ -821,6 +821,39 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     mb.box(x0, y + 1.2, r.z0 + 0.5, x0 + 3.6, y + 2.6, r.z0 + 0.7, MAT.METAL);
     mb.box(x0 + 0.1, y + 1.3, r.z0 + 0.7, x0 + 1.9, y + 2.5, r.z0 + 0.712, MAT.EMISSIVE_MAGENTA, { skip: ['nz'] });
     lights.push({ pos: { x: x0 + 1, y: y + 1.9, z: r.z0 + 1.4 }, color: [1.0, 0.2, 0.62], intensity: 3, distance: 10, priority: 4, kind: 'neon' });
+  }
+
+  // Lights deep in the bridge gap (work lamp at the bottom, a bare bulb half way up) so the drop reads.
+  {
+    const g = layout.bridgeGap;
+    const gx = (g.x0 + g.x1) / 2;
+    const gz = (g.z0 + g.z1) / 2;
+    mb.box(gx - 0.2, 3.0, g.z1 - 0.25, gx + 0.2, 3.25, g.z1, MAT.METAL);
+    mb.box(gx - 0.15, 2.97, g.z1 - 0.22, gx + 0.15, 3.0, g.z1 - 0.03, MAT.EMISSIVE_AMBER, { skip: ['py'] });
+    lights.push({ pos: { x: gx, y: 2.6, z: g.z1 - 0.6 }, color: [1.0, 0.5, 0.16], intensity: 5, distance: 14, priority: 3, kind: 'sodium' });
+    const yb = 3 * FLOOR_H + rng.range(0, 2 * FLOOR_H);
+    const bx = g.x0 + rng.range(0.5, rectW(g) - 0.5);
+    mb.beam([bx, yb + 0.5, g.z0], [bx, yb + 0.5, gz], 0.03, 0.03, MAT.METAL);
+    mb.box(bx - 0.06, yb + 0.25, gz - 0.06, bx + 0.06, yb + 0.4, gz + 0.06, MAT.EMISSIVE_WARM);
+    lights.push({ pos: { x: bx, y: yb + 0.2, z: gz }, color: [1.0, 0.7, 0.45], intensity: 2.2, distance: 9, priority: 3, kind: 'tungsten' });
+  }
+  // Squatters' lamps inside the collapsed tower's cross-section (warm points in the dark slabs).
+  {
+    const info = C.collapse!;
+    const tr = new Rng(layout.seed, 5000);
+    const W = info.face === 'W';
+    for (let i = 0; i < 3; i++) {
+      const f = tr.int(1, Math.max(1, Math.min(info.intactFloors - 1, 8)));
+      const l = info.loss[f];
+      if (!Number.isFinite(l)) continue;
+      const d = Math.min(rectW(C.rect) - 1, l + tr.range(0.8, 2.5));
+      const x = W ? C.rect.x0 + d : C.rect.x1 - d;
+      const z = tr.range(C.rect.z0 + 1.5, C.rect.z1 - 1.5);
+      const y = f * FLOOR_H + 2.3;
+      mb.beam([x, f * FLOOR_H + 2.7, z], [x, y + 0.15, z], 0.01, 0.01, MAT.METAL);
+      mb.box(x - 0.05, y, z - 0.05, x + 0.05, y + 0.12, z + 0.05, MAT.EMISSIVE_WARM);
+      lights.push({ pos: { x, y: y - 0.1, z }, color: [1.0, 0.66, 0.38], intensity: 2.0, distance: 8, priority: 3, kind: 'tungsten' });
+    }
   }
 
   return { lights, water };

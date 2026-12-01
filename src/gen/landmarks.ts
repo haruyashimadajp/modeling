@@ -64,12 +64,13 @@ export function generateViewpoints(layout: Layout, circ: Circulation): Viewpoint
   // rooftop: far corner of the dead roof, looking out at the distant city.
   {
     const p = mark('rooftop');
-    vps.push({ name: 'rooftop', pos: { x: p.x, y: p.y + EYE, z: p.z + 1.0 }, yaw: yawTo(-sgn * 0.55, -1), pitch: -0.04, fov: 72 });
+    vps.push({ name: 'rooftop', pos: { x: p.x, y: p.y + EYE, z: p.z + 1.0 }, yaw: yawTo(-sgn * 0.55, -1), pitch: 0.03, fov: 72 });
   }
   // bridge: mid-span, looking along the gap toward the courtyard side and down into it.
   {
+    // Stand at the stair-tower end, look along the deck and down into the gap toward the courtyard side.
     const p = mark('bridge');
-    vps.push({ name: 'bridge', pos: { x: p.x, y: p.y + EYE, z: (R.rect.z1 + S.rect.z0) / 2 }, yaw: yawTo(sgn, 0.05), pitch: -0.62, fov: 74 });
+    vps.push({ name: 'bridge', pos: { x: p.x - sgn * 0.35, y: p.y + EYE, z: S.rect.z0 - 0.5 }, yaw: yawTo(sgn * 0.75, -1), pitch: -0.42, fov: 78 });
   }
   return vps;
 }

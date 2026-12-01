@@ -37,11 +37,12 @@ async function buildCity(
   setProgress(0.92, 'building scene');
   console.info(`city seed ${city.seed} hash ${city.hash} generated in ${(performance.now() - t0).toFixed(0)} ms`, city.stats);
   if (city.routeIssues.length) console.warn('route issues', city.routeIssues);
-  const cs = buildCityScene(city);
+  const cs = buildCityScene(city, preset.planarReflection);
   scene.add(cs.group);
   scene.add(createSky());
-  scene.fog = new THREE.FogExp2(FOG, 0.0062);
-  scene.add(new THREE.HemisphereLight(new THREE.Color(0.2, 0.12, 0.16), new THREE.Color(0.012, 0.016, 0.03), 0.9));
+  scene.fog = new THREE.FogExp2(FOG, 0.0045);
+  // Ambient: low overcast lit by city glow above (dim mauve-blue), blue-black bounce from below.
+  scene.add(new THREE.HemisphereLight(new THREE.Color(0.09, 0.085, 0.14), new THREE.Color(0.01, 0.014, 0.03), 1.5));
   const pool = new LightPool(city.lights, preset.maxLights, scene, 1);
 
   const world = new CollisionWorld(city.collider);

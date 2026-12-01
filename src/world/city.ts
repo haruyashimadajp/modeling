@@ -4,6 +4,7 @@ import * as THREE from 'three/webgpu';
 import type { CityData } from '../gen/types';
 import { createBlockoutMaterial } from '../materials/blockout';
 import { createBackdrop } from './backdrop';
+import { reflector, positionWorld, cameraPosition, normalize, dot, float, pow, mix, vec3 } from 'three/tsl';
 
 export interface CityScene {
   group: THREE.Group;
@@ -11,7 +12,7 @@ export interface CityScene {
   dispose(): void;
 }
 
-export function buildCityScene(city: CityData): CityScene {
+export function buildCityScene(city: CityData, reflectionScale: number): CityScene {
   const group = new THREE.Group();
   group.name = 'city';
   const material = createBlockoutMaterial();
@@ -33,9 +34,20 @@ export function buildCityScene(city: CityData): CityScene {
     meshes.push(mesh);
   }
   // Water surfaces (flooded courtyard). Phase 2/4 add ripples and SSR; for now a dark glossy sheet.
-  const waterMat = new THREE.MeshStandardNodeMaterial({ color: new THREE.Color(0.008, 0.01, 0.012), roughness: 0.06, metalness: 0 });
   for (let i = 0; i < city.water.length; i += 5) {
     const [x0, z0, x1, z1, y] = city.water.subarray(i, i + 5);
+    const waterMat = new THREE.MeshStandardNodeMaterial({ color: new THREE.Color(0.006, 0.008, 0.01), roughness: 0.08, metalness: 0 });
+    if (reflectionScale > 0) {
+      // Planar reflection (flat flood water is the one case where it beats SSR: signs off screen still reflect).
+      const refl = reflector({ resolutionScale: reflectionScale });
+      refl.target.rotateX(-Math.PI / 2);
+      refl.target.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
+      group.add(refl.target);
+      const v = normalize(cameraPosition.sub(positionWorld));
+      const fres = pow(float(1).sub(dot(v, vec3(0, 1, 0)).clamp(0, 1)), 4);
+      // Dirty flood water: dark, slightly murky reflection; ripples come with the rain (Phase 5).
+      waterMat.emissiveNode = refl.rgb.mul(mix(float(0.32), float(0.9), fres)).mul(vec3(0.92, 0.96, 1.0));
+    }
     const w = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0), waterMat);
     w.rotation.x = -Math.PI / 2;
     w.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);

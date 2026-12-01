@@ -28,6 +28,8 @@ export interface Preset {
   backdropDensity: number;
   /** Tone-mapping exposure. */
   exposure: number;
+  /** Planar reflection of the flooded courtyard: resolution scale (0 = off). */
+  planarReflection: number;
   /** Feature flags for later phases (wired as they are implemented). */
   ssr: boolean;
   gtao: boolean;
@@ -54,6 +56,7 @@ const low: Preset = {
   volumetricFog: false,
   backdropDensity: 0.5,
   exposure: 1.0,
+  planarReflection: 0.5,
   ssr: true,
   gtao: true,
   grade: true,
@@ -84,6 +87,7 @@ const high: Preset = {
   maxLights: 256,
   shadowMapSize: 2048,
   backdropDensity: 1.5,
+  planarReflection: 0.75,
 };
 
 /** Photo is entered at runtime (Phase 7); defined now so code paths can branch on it. */
@@ -96,6 +100,7 @@ export const PHOTO: Preset = {
   dynamicResolution: false,
   maxLights: 512,
   shadowMapSize: 4096,
+  planarReflection: 1,
 };
 
 export const PRESETS: Record<PresetName, Preset> = { low, medium, high };

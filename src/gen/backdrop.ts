@@ -33,8 +33,8 @@ export function generateBackdrop(layout: Layout, density: number): BackdropData 
       placed++;
     }
   };
-  ring(34, 80, Math.round(70 * density), 18, 70);
-  ring(80, 220, Math.round(160 * density), 25, 110);
+  ring(34, 80, Math.round(70 * density), 10, 34);
+  ring(80, 220, Math.round(160 * density), 22, 95);
   ring(220, 520, Math.round(200 * density), 40, 190);
   return { boxes: new Float32Array(out) };
 }
