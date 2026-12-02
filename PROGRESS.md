@@ -256,6 +256,19 @@ rendering numbers for relative comparison only, not Mac performance:
 | High | clustered | 145 | 129 | 167 / 151 ms | 2.91 / 2.74 s |
 | High | pool (64) | 64 | 64 | 978 / 1031 ms | 5.66 / 4.94 s |
 
+### Task 3: reversed-Z
+Result: **reversed-Z is on again** (WebGPU; the WebGL2 fallback keeps standard depth). The cause was r187's
+ReflectorNode: its oblique near-plane clip replaces the projection's z row assuming standard depth (near plane at
+clip z = 0). `src/world/ReflectorNodeRZ.js` is a vendored copy of r187's ReflectorNode with the clip rewritten for
+reversed depth: near plane at clip z = w, so the z row becomes row4 − s·C, with s chosen so the far plane passes
+through the far frustum corner opposite the clip plane. Fixed on the first attempt; courtyard and collapse shots
+are identical to standard depth (reflection intact, floodlight shadow intact). The fallback rule "no thin offset
+geometry for decals" is therefore not adopted.
+
+### Task 4
+PLAN.md updated with the owner's decisions (§5.1, §5.4, §5.5, §8, §10) and a Changelog; this file and
+`docs/HANDOFF-phase-0-1.md` updated to match.
+
 ## Decisions
 
 - Headless path is real WebGPU (SwiftShader Vulkan) rather than the WebGL2 fallback, so compute and storage
@@ -278,15 +291,13 @@ rendering numbers for relative comparison only, not Mac performance:
 - Spatial chunks are 12 m x 24 m (y) x 12 m instead of ~8 m cubes (PLAN §5.1): ~115 chunks instead of ~420, so
   draw calls stay ~150 at the entry view at Low (incl. reflection + shadow passes) on tile-based GPUs. Phase 8
   culling may split them again or move to BatchedMesh.
-- Reversed-Z depth is off (it was turned on after Phase 0 review round 1): r187's ReflectorNode computes an
-  oblique near plane for standard depth only, so the flood-water reflection rendered empty with reversed Z.
+- `src/world/ReflectorNodeRZ.js` is a vendored copy of three r187's ReflectorNode (MIT) with the oblique clip
+  fixed for reversed depth; re-check it when three is upgraded.
 - Phase 1 includes things PLAN schedules later, as blockout placeholders: emissive sign blanks (Phase 4 replaces
   them with SDF neon signs), lit shopfront panels at the entry (Phase 3 shopfronts), a planar reflection on the
   flood water (Phase 2/4 add ripples + SSR elsewhere), a point-light pool (Phase 4 clustered lighting replaces
   it), and two floodlight spot lights at the collapse (only the first casts shadows).
-- High and Photo are capped at 64 forward point lights (PLAN wants hundreds): three unrolls every point light
-  into each lit shader of the main and reflection passes; with ~110 the shaders stall even headless. Phase 4's
-  clustered lighting lifts the cap.
+- (Resolved in Phase 1.5) The 64-light cap is gone: ClusteredLighting shades every generated light.
 
 - `tools/shoot.mjs` writes PNGs to `tmp/shots/` (gitignored) and only writes `docs/shots/phase-N/*.jpg` when
   `--phase=N` is passed (PLAN §8 implies it writes to docs directly). Reason: keep review iterations out of git.
@@ -297,18 +308,17 @@ rendering numbers for relative comparison only, not Mac performance:
 
 ## Known issues
 
-- Dynamic resolution (Phase 8): r187 TRAANode computes jitter from the drawing-buffer size and only copies depth
-  history when sizes match, so neither `setPixelRatio` (resets history, reallocates targets) nor
-  `PassNode.setResolutionScale` works with it. Plan: fork TRAANode to jitter at pass resolution and upsample to
-  a fixed-size output, with ping-pong history instead of two full-res copies per frame.
+- Dynamic resolution (Phase 8): TRAANode doesn't support a scaled pass, but r187 ships
+  `tsl/display/TAAUNode.js` (temporal AA + upscaling for inputs rendered with `PassNode.setResolutionScale`).
+  Use it instead of forking TRAA (audit A2).
 - The velocity MRT attachment inherits RGBA16F (8 B/px for 2 channels); try RG16F when tuning bandwidth (Phase 8).
 - Per-pass GPU timings are not broken out yet (Phase 8).
-- AO bake cost is linear in vertices (12 rays/vertex, ~7 s for 200k vertices on CPU). Phase 3's facades, kitbash
-  and cables will multiply vertex counts; plan: bake AO only on structural geometry (props get AO from GTAO and a
-  per-instance term), or move the bake to a GPU compute pass at load. Without that, the 15 s target will fail.
+- AO bake cost is linear in vertices (12 rays/vertex, ~5-7 s for 200k vertices on CPU). Decided design (PLAN §5.4):
+  coarse 3D AO/sky volume + per-module-variant AO + GTAO, read through one material abstraction. Must be in place
+  before Phase 3.
 - TRAA: the flood water's velocity describes the surface, not the reflected content, so reflections can ghost
   under fast camera motion. Revisit with SSR/ripples (Phase 2/4).
-- Determinism on Safari is unverified (expected to hold: src/gen avoids engine-dependent Math functions).
-- Medium uses 64 forward point lights and High/Photo are capped at 64 until Phase 4 (see Deviations).
+- Determinism on Safari is unverified. Expected to hold: src/gen uses only IEEE-exact Math members (hypot was
+  replaced too in Phase 1.5) and test:gen enforces it.
 - Preset flags `ssr`, `gtao`, `volumetricFog`, `grain` and `dynamicResolution` exist but do nothing yet; `PHOTO`
   is not reachable until Phase 7.

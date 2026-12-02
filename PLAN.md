@@ -96,7 +96,7 @@ Select with `?preset=low|medium|high`. Photo mode is entered at runtime.
   8. Decay and clutter.
   9. Colliders.
 - Each stage reads the zone gradient from §3.2 (an "alive" value from 0 to 1, by height and tower).
-- Output is split into **spatial chunks** (about 8 m cubes). Each chunk is merged geometry with per-vertex material ID, AO, and weathering attributes. Instanced props are separate.
+- Output is split into **spatial chunks** of 12 m × 24 m (height) × 12 m (changed from ~8 m cubes, see Changelog). Each chunk is merged geometry with per-vertex material ID, AO, and weathering attributes. Instanced props are separate.
 - Show a progress bar. Target: full generation in under 15 s on an M1.
 
 ### 5.2 Kitbash module library (code-generated)
@@ -115,7 +115,12 @@ Select with `?preset=low|medium|high`. Photo mode is entered at runtime.
 - **One uber TSL material.** A per-vertex material ID indexes texture arrays. This keeps draw calls low.
 - Procedural textures (albedo, normal, roughness, height) are **baked once at load** with compute shaders into texture arrays. Do not evaluate heavy noise per pixel every frame.
 - Use triplanar or box mapping in world space so generated geometry needs no UVs.
-- Weathering masks combine baked AO, an up-facing term, height, and the zone value to drive:
+- **AO has three layers** (must be in place before Phase 3 starts):
+  1. Large-scale sky visibility and occlusion: a coarse 3D volume (about 1 m cells) over the footprint, baked at load (CPU or compute), sampled in the material. Its cost doesn't depend on vertex count. (The per-vertex structural bake may stay while the volume is built.)
+  2. Local AO for kitbash modules: baked once per module variant in the module's local space and carried by its instances. Cost scales with variant count, not instance count.
+  3. Contact detail: GTAO in screen space.
+  From Phase 2 on, materials read AO through **one abstraction** (a single node/function), so the source can change without touching the weathering code.
+- Weathering masks combine AO (through that abstraction), an up-facing term, height, and the zone value to drive:
   - streaks under windows and AC units
   - rust on metal edges
   - grime at the base of walls
@@ -126,7 +131,7 @@ Select with `?preset=low|medium|high`. Photo mode is entered at runtime.
 
 ### 5.5 Lighting
 
-- **Hundreds of lights.** Use clustered or tiled forward lighting; check whether the pinned three version's tiled lighting is enough, otherwise write a compute-based one. Neon signs are emissive meshes, each approximated by one or more point lights or line lights.
+- **Hundreds of lights.** Use r187's `examples/jsm/lighting/ClusteredLighting.js` (Forward+ clustered shading, handles the reflector's nested render). Every generated light is live; the old fixed light pool is only a fallback (`?lights=pool`, and the WebGL2 path). Neon signs are emissive meshes, each approximated by one or more point lights or line lights.
 - Only a few lights cast shadows: street lamps, one sweeping searchlight in the distant sky, and a hero light per landmark. Everything else relies on AO.
 - **Sky and ambient:** the city-glow sky dome, and a low-resolution irradiance volume or probes baked at load so emissive colour bleeds into the surroundings. If there is no time for this, use per-zone ambient tints.
 - Flicker: sign tubes and fluorescent lights flicker at random, and some are dead.
@@ -205,6 +210,11 @@ The building agent works in a cloud container **without a GPU**.
 - Phase 0 must establish a working headless path. Try Chromium flags for software WebGPU (SwiftShader/Dawn); if that fails, use the WebGL2 fallback at the Low preset. Document whatever works in the README.
 - `npm run shoot -- --preset=low --seed=1` renders all seven viewpoints to `docs/shots/<phase>/`. Look at every screenshot yourself after each phase and fix what looks wrong before moving on.
 - Real performance and High/Photo quality are judged by the owner on a Mac. Keep every expensive feature behind a preset flag so a regression can be switched off.
+- **Review protocol** (independent art + engineering reviewers after each phase):
+  - Seed 1: all seven views at 64 frames.
+  - Seeds 2 and 3: entry, courtyard and collapse at 24 frames.
+  - One High-preset shot every round.
+  - Reviewers render from a clean export of HEAD (`git archive HEAD`), never the live working tree.
 
 ## 9. Phases
 
@@ -254,5 +264,22 @@ Each phase ends with: a commit, screenshots in `docs/shots/`, and an updated `PR
 
 - Don't leave placeholders and call them done. If a feature can't reach quality, cut it, put it behind a flag, and write the reason in `PROGRESS.md`.
 - Keep generation deterministic. Never use `Math.random()` in `gen/`.
+- **Determinism across JS engines:** `src/gen` may only use these `Math` members: `sqrt, abs, floor, ceil, round, trunc, min, max, sign, fround, imul, PI`, and no `**` operator. Everything else (sin, cos, atan2, pow, hypot, …) goes through `src/gen/dmath.ts`, which is built from IEEE-exact operations. `npm run test:gen` enforces this.
+- **Before planning or implementing a feature,** list what the pinned three version ships under `node_modules/three/examples/jsm` (lighting/, tsl/display/, tsl/lighting/, …) and use it when it fits.
 - If the pinned three version lacks a node this plan assumes, write it yourself in TSL or WGSL. Don't downgrade the visual target without writing it down.
 - Commit at least once per phase. Keep binary files small (JPG screenshots, at most about 300 KB each).
+
+## Changelog
+
+Changes after the Phase 0-1 handoff, as decided by the owner:
+
+- §5.1: spatial chunks are 12 m × 24 m × 12 m instead of ~8 m cubes (draw calls on tile GPUs).
+- §5.4: three-layer AO design (coarse 3D volume, per-module-variant AO, GTAO) and a single AO abstraction for
+  materials from Phase 2 on.
+- §5.5: clustered lighting via r187's ClusteredLighting with every light live; the light pool is a fallback only.
+- §8: review protocol (seed/view/frame budget, one High shot per round, reviewers render a clean HEAD export).
+- §10: determinism rule (allowed Math members, dmath for everything else, enforced by test:gen) and the rule to
+  check the pinned three version's shipped addons before planning or implementing.
+- Accepted without a PLAN text change: planar reflection for the courtyard flood water (SSR for other wet ground).
+  Reversed-Z depth is on again (Phase 1.5 fixed the reflector for reversed depth), so the fallback rule "no thin
+  offset geometry for decals" is not needed.

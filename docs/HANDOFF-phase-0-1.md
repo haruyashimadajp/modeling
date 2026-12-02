@@ -5,6 +5,15 @@ which decisions need the owner. Details and per-round review logs are in `PROGRE
 
 Branch `ccr-10568e85-q1jczq`, last commit at time of writing `faf6b74`. three.js pinned at 0.187.0.
 
+> **Status after Phase 1.5 (owner decisions applied):**
+> - Light cap: resolved. r187's ClusteredLighting shades every generated light (145 on seed 1; 129 touch the
+>   entry view). The pool is a fallback (`?lights=pool`, WebGL2).
+> - Reversed-Z: on again. The reflector was fixed for reversed depth (vendored `src/world/ReflectorNodeRZ.js`).
+> - Dynamic resolution: use r187's `TAAUNode` (no TRAA fork needed).
+> - Determinism: `Math.hypot` replaced by `dhypot`; test:gen enforces the allowed-Math list.
+> - AO: three-layer design decided (PLAN §5.4); due before Phase 3.
+> - All six decisions are recorded in PLAN.md (Changelog). Items below are kept as originally written.
+
 ## 1. Status
 
 | Phase | Acceptance | Status |
