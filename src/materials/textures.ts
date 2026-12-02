@@ -1,0 +1,370 @@
+// Procedural material textures baked once at load with compute shaders (PLAN §5.4) into two texture arrays:
+//   albedo array: rgb = sqrt(linear albedo) (gamma-2 encoding for 8-bit precision in the darks), a = roughness
+//   detail array: rg = tangent-space normal xy (0.5 + 0.5 n), b = height, a = cavity (1 open .. 0 crevice)
+// One layer per material family (LAYER below). Every pattern is exactly periodic on the unit tile (lattice
+// noise hashed modulo its period), so the layers wrap seamlessly and integer-frequency octaves stay tileable.
+// Pipeline: pass 1 writes albedo + a half-float height/cavity scratch array; pass 2 derives normals from the
+// scratch heights (wrapping finite differences) into the detail array. Mipmaps are generated on first use.
+
+import * as THREE from 'three/webgpu';
+import * as TSL from 'three/tsl';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+// TSL's TypeScript types are too narrow for generated shader code (swizzles on computed nodes etc.); shader
+// modules treat TSL as untyped.
+type N = any;
+const {
+  Fn, instanceIndex, uvec2, ivec2, vec2, vec3, vec4, float, int, uint, storageTexture, textureStore, textureLoad,
+  hash, mix, smoothstep, fract, floor, abs, max, min, clamp, sin, cos, sqrt, normalize, select, mod,
+} = TSL as any;
+
+export const LAYER = {
+  CONCRETE: 0,
+  PLASTER: 1,
+  ASPHALT: 2,
+  PAVING: 3,
+  MOSAIC: 4,
+  PAINTED_METAL: 5,
+  RUST: 6,
+  CORRUGATED: 7,
+  RUBBLE: 8,
+  TARP: 9,
+  /** Data layer, not a surface: r blotches, g vertical streak noise, b organic/moss patches, a puddle field. */
+  MACRO: 10,
+} as const;
+export const LAYER_COUNT = 11;
+
+export interface MaterialTextures {
+  albedo: THREE.StorageArrayTexture;
+  detail: THREE.StorageArrayTexture;
+  size: number;
+  bakeMs: number;
+}
+
+const TAU = 6.283185307179586;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Periodic noise (2D). p is in lattice units; `period` lattice cells span the tile.
+
+const latticeHash = (ix: N, iy: N, seed: number): N =>
+  hash(uint(int(ix)).mul(uint(73856093)).bitXor(uint(int(iy)).mul(uint(19349663))).bitXor(uint((Math.imul(seed, 83492791) + 1) >>> 0)));
+
+/** Periodic gradient noise in [-1, 1]. */
+function pnoise(p: N, period: number, seed: number): N {
+  const i = floor(p);
+  const f = fract(p);
+  const u = f.mul(f).mul(f).mul(f.mul(f.mul(6).sub(15)).add(10)); // quintic fade
+  const P = float(period);
+  const x0 = mod(i.x, P);
+  const y0 = mod(i.y, P);
+  const x1 = mod(i.x.add(1), P);
+  const y1 = mod(i.y.add(1), P);
+  const g = (ix: N, iy: N, dx: N, dy: N) => {
+    const a = latticeHash(ix, iy, seed).mul(TAU);
+    return cos(a).mul(dx).add(sin(a).mul(dy));
+  };
+  const n00 = g(x0, y0, f.x, f.y);
+  const n10 = g(x1, y0, f.x.sub(1), f.y);
+  const n01 = g(x0, y1, f.x, f.y.sub(1));
+  const n11 = g(x1, y1, f.x.sub(1), f.y.sub(1));
+  return mix(mix(n00, n10, u.x), mix(n01, n11, u.x), u.y).mul(1.41);
+}
+
+/** Periodic fBm on the unit tile: base period cells, octaves doubling (tileable at every octave). Range ~[-1, 1]. */
+function fbm(uv: N, period: number, octaves: number, seed: number, gain = 0.5): N {
+  let sum: N = float(0);
+  let amp = 1;
+  let norm = 0;
+  let per = period;
+  for (let o = 0; o < octaves; o++) {
+    sum = sum.add(pnoise(uv.mul(per), per, seed + o * 17).mul(amp));
+    norm += amp;
+    amp *= gain;
+    per *= 2;
+  }
+  return sum.div(norm);
+}
+
+/** Anisotropic periodic noise (different periods in x and y), for streaks. */
+function pnoise2(uv: N, px: number, py: number, seed: number): N {
+  // Scale y into x's lattice so the same periodic noise can be used: sample on a px x py lattice.
+  const i = floor(uv.mul(vec2(px, py)));
+  const f = fract(uv.mul(vec2(px, py)));
+  const u = f.mul(f).mul(f.mul(-2).add(3));
+  const x0 = mod(i.x, float(px));
+  const y0 = mod(i.y, float(py));
+  const x1 = mod(i.x.add(1), float(px));
+  const y1 = mod(i.y.add(1), float(py));
+  const v = (ix: N, iy: N) => latticeHash(ix, iy, seed);
+  return mix(mix(v(x0, y0), v(x1, y0), u.x), mix(v(x0, y1), v(x1, y1), u.x), u.y);
+}
+
+/** Periodic cellular noise: returns vec3(F1, F2, cell hash). */
+function worley(uv: N, period: number, seed: number): N {
+  const p = uv.mul(period);
+  const i = floor(p);
+  const f = fract(p);
+  let f1: N = float(8);
+  let f2: N = float(8);
+  let id: N = float(0);
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const cx = mod(i.x.add(dx), float(period));
+      const cy = mod(i.y.add(dy), float(period));
+      const h1 = latticeHash(cx, cy, seed);
+      const h2 = latticeHash(cx, cy, seed + 101);
+      const pt = vec2(float(dx).add(h1.mul(0.8).add(0.1)), float(dy).add(h2.mul(0.8).add(0.1)));
+      const d = pt.sub(f).length();
+      const closer = d.lessThan(f1);
+      f2 = select(closer, f1, min(f2, d));
+      id = select(closer, h1, id);
+      f1 = min(f1, d);
+    }
+  }
+  return vec3(f1, f2, id);
+}
+
+/** Distance (tile units) to the nearest grid line of an n x n grid. */
+const gridDist = (t: N, n: number): N => abs(fract(t.mul(n).add(0.5)).sub(0.5)).div(n);
+
+// ---------------------------------------------------------------------------------------------------------------
+// Layer recipes: (uv on the unit tile) -> { albedo (linear), rough, height (0..1), cavity }
+
+interface Surface {
+  albedo: N;
+  rough: N;
+  height: N;
+  cavity: N;
+}
+
+function concrete(uv: N): Surface {
+  const mottle = fbm(uv, 3, 5, 1);
+  const fine = fbm(uv, 24, 3, 2);
+  const w = worley(uv, 40, 3);
+  const pore = smoothstep(0.16, 0.02, w.x).mul(select(w.z.greaterThan(0.55), float(1), float(0)));
+  const ridged = float(1).sub(abs(fbm(uv, 4, 4, 4)));
+  const crack = smoothstep(0.988, 0.998, ridged).mul(smoothstep(0.1, 0.4, fbm(uv, 2, 2, 5))).mul(0.7);
+  // Formwork: panel joints every 1/4 tile vertically, 1/2 horizontally; tie holes on a grid.
+  const joint = max(smoothstep(0.004, 0.0015, gridDist(uv.y, 4)), smoothstep(0.004, 0.0015, gridDist(uv.x, 2)));
+  const tie = smoothstep(0.012, 0.006, vec2(gridDist(uv.x, 4), gridDist(uv.y.add(0.125), 4)).length());
+  const base = float(0.4).add(mottle.mul(0.08)).add(fine.mul(0.035));
+  const dark = pore.mul(0.35).add(crack.mul(0.6)).add(joint.mul(0.35)).add(tie.mul(0.5));
+  return {
+    albedo: vec3(base).mul(vec3(1.0, 0.975, 0.94)).mul(float(1).sub(dark)),
+    rough: float(0.9).sub(fine.mul(0.05)),
+    height: clamp(float(0.55).add(fine.mul(0.12)).add(mottle.mul(0.08)).sub(pore.mul(0.35)).sub(crack.mul(0.45)).sub(joint.mul(0.3)).sub(tie.mul(0.4)), 0, 1),
+    cavity: float(1).sub(max(max(pore.mul(0.7), crack), max(joint.mul(0.7), tie))),
+  };
+}
+
+function plaster(uv: N): Surface {
+  const flakeN = fbm(uv, 5, 5, 11);
+  const flake = smoothstep(0.32, 0.36, flakeN); // paint gone -> rough render underneath
+  const fine = fbm(uv, 32, 3, 12);
+  const crack = smoothstep(0.988, 0.998, float(1).sub(abs(fbm(uv, 3, 4, 13)))).mul(0.6);
+  const paint = float(0.62).add(fbm(uv, 2, 3, 14).mul(0.05));
+  const under = float(0.3).add(fine.mul(0.05));
+  return {
+    albedo: vec3(mix(paint, under, flake)).mul(float(1).sub(crack.mul(0.55))),
+    rough: mix(float(0.62), float(0.92), flake),
+    height: clamp(float(0.6).sub(flake.mul(0.25)).add(fine.mul(0.06)).sub(crack.mul(0.4)), 0, 1),
+    cavity: float(1).sub(max(crack, flake.mul(0.25))),
+  };
+}
+
+function asphalt(uv: N): Surface {
+  const w = worley(uv, 56, 21);
+  const stone = smoothstep(0.42, 0.25, w.x).mul(select(w.z.greaterThan(0.45), float(1), float(0)));
+  const fine = fbm(uv, 48, 2, 22);
+  const patch = smoothstep(0.15, 0.2, fbm(uv, 2, 3, 23)); // repair patches: blacker, smoother
+  const crack = smoothstep(0.97, 0.995, float(1).sub(abs(fbm(uv, 3, 4, 24))));
+  const base = mix(float(0.075).add(fine.mul(0.015)), float(0.045), patch);
+  return {
+    albedo: vec3(base.add(stone.mul(w.z).mul(0.12))).mul(float(1).sub(crack.mul(0.5))),
+    rough: mix(float(0.93), float(0.82), patch),
+    height: clamp(float(0.45).add(stone.mul(0.3)).add(fine.mul(0.08)).sub(crack.mul(0.4)), 0, 1),
+    cavity: float(1).sub(max(crack, smoothstep(0.25, 0.45, w.x).mul(0.3))),
+  };
+}
+
+function paving(uv: N): Surface {
+  const n = 4;
+  const cell = floor(uv.mul(n));
+  const h = latticeHash(cell.x, cell.y, 31);
+  const jd = min(gridDist(uv.x, n), gridDist(uv.y, n));
+  const joint = smoothstep(0.0075, 0.0035, jd);
+  const chip = smoothstep(0.03, 0.0, jd.sub(worley(uv, 24, 32).x.mul(0.02))).mul(0.6);
+  const fine = fbm(uv, 32, 3, 33);
+  const tone = float(0.27).add(h.mul(0.09)).add(fbm(uv, 4, 3, 34).mul(0.04)).add(fine.mul(0.03));
+  return {
+    albedo: vec3(mix(tone, float(0.09), max(joint, chip.mul(0.5)))).mul(vec3(1.0, 0.98, 0.95)),
+    rough: mix(float(0.82), float(0.95), joint),
+    height: clamp(float(0.62).add(fine.mul(0.06)).add(h.mul(0.06)).sub(joint.mul(0.55)).sub(chip.mul(0.25)), 0, 1),
+    cavity: float(1).sub(max(joint, chip.mul(0.5))),
+  };
+}
+
+function mosaic(uv: N): Surface {
+  const n = 48;
+  const cell = floor(uv.mul(n));
+  const h = latticeHash(cell.x, cell.y, 41);
+  const h2 = latticeHash(cell.x, cell.y, 42);
+  const jd = min(gridDist(uv.x, n), gridDist(uv.y, n)).mul(n); // 0..0.5 within a tile
+  const grout = smoothstep(0.1, 0.06, jd);
+  const missing = select(h2.lessThan(0.025), float(1), float(0));
+  const c1 = vec3(0.09, 0.28, 0.26);
+  const c2 = vec3(0.36, 0.5, 0.44);
+  const c3 = vec3(0.6, 0.6, 0.56);
+  const c4 = vec3(0.07, 0.11, 0.24);
+  const col = select(h.lessThan(0.45), c1, select(h.lessThan(0.75), c2, select(h.lessThan(0.93), c3, c4)));
+  const tile = col.mul(float(0.85).add(h2.mul(0.3)));
+  const groutC = vec3(0.22, 0.22, 0.2).mul(float(1).add(fbm(uv, 8, 2, 43).mul(0.2)));
+  const surf = mix(tile, groutC, grout);
+  return {
+    albedo: mix(surf, vec3(0.05), missing),
+    rough: mix(mix(float(0.2).add(h2.mul(0.12)), float(0.9), grout), float(0.95), missing),
+    height: clamp(float(0.7).sub(grout.mul(0.4)).sub(missing.mul(0.5)).add(smoothstep(0.5, 0.0, jd).mul(0.04)), 0, 1),
+    cavity: float(1).sub(max(grout.mul(0.7), missing)),
+  };
+}
+
+function paintedMetal(uv: N): Surface {
+  const chipN = fbm(uv, 6, 5, 51);
+  const chip = smoothstep(0.34, 0.38, chipN);
+  const rustN = fbm(uv, 10, 4, 52);
+  const scratch = smoothstep(0.985, 0.998, float(1).sub(abs(pnoise2(uv, 2, 60, 53).mul(2).sub(1))));
+  const rust = mix(vec3(0.24, 0.1, 0.04), vec3(0.1, 0.045, 0.03), rustN.mul(0.5).add(0.5));
+  const paint = vec3(0.55).mul(float(0.95).add(fbm(uv, 3, 3, 54).mul(0.06)));
+  return {
+    albedo: mix(mix(paint, vec3(0.7), scratch.mul(0.4)), rust, chip),
+    rough: mix(float(0.42), float(0.88), chip),
+    height: clamp(float(0.6).sub(chip.mul(0.2)).add(rustN.mul(chip).mul(0.08)), 0, 1),
+    cavity: float(1).sub(chip.mul(0.5)),
+  };
+}
+
+function rust(uv: N): Surface {
+  const a = fbm(uv, 4, 5, 61);
+  const w = worley(uv, 30, 62);
+  const pit = smoothstep(0.2, 0.05, w.x).mul(0.7);
+  const col = mix(vec3(0.3, 0.12, 0.04), vec3(0.11, 0.05, 0.03), a.mul(0.5).add(0.5));
+  return {
+    albedo: col.mul(float(1).sub(pit.mul(0.5))),
+    rough: float(0.9),
+    height: clamp(float(0.55).add(a.mul(0.15)).sub(pit.mul(0.3)), 0, 1),
+    cavity: float(1).sub(pit),
+  };
+}
+
+function corrugated(uv: N): Surface {
+  const ridges = 16;
+  const ridge = sin(uv.x.mul(ridges * TAU)).mul(0.5).add(0.5);
+  const streak = pnoise2(uv, 24, 2, 71);
+  const rustAmt = smoothstep(0.55, 0.85, streak).mul(smoothstep(-0.2, 0.4, fbm(uv, 3, 3, 72)));
+  const zinc = vec3(0.42, 0.43, 0.42).mul(float(0.9).add(fbm(uv, 6, 3, 73).mul(0.12)));
+  return {
+    albedo: mix(zinc, vec3(0.22, 0.09, 0.04), rustAmt),
+    rough: mix(float(0.55), float(0.88), rustAmt),
+    height: ridge,
+    cavity: float(0.75).add(ridge.mul(0.25)),
+  };
+}
+
+function rubble(uv: N): Surface {
+  const w = worley(uv, 9, 81);
+  const edge = smoothstep(0.08, 0.0, w.y.sub(w.x));
+  const fine = fbm(uv, 32, 3, 82);
+  const tone = float(0.26).add(w.z.mul(0.12)).add(fine.mul(0.04));
+  const rebar = smoothstep(0.985, 0.995, latticeHash(floor(uv.x.mul(64)), floor(uv.y.mul(64)), 83));
+  return {
+    albedo: mix(vec3(tone).mul(vec3(1.0, 0.97, 0.93)), vec3(0.06), edge.mul(0.8)).add(vec3(0.12, 0.04, 0.0).mul(rebar)),
+    rough: float(0.95),
+    height: clamp(float(1).sub(w.x.mul(0.9)).sub(edge.mul(0.4)).add(fine.mul(0.06)), 0, 1),
+    cavity: float(1).sub(edge),
+  };
+}
+
+function tarp(uv: N): Surface {
+  const weave = sin(uv.x.mul(240 * TAU)).mul(sin(uv.y.mul(240 * TAU))).mul(0.5).add(0.5);
+  const crease = float(1).sub(abs(fbm(uv, 3, 4, 91)));
+  const dirt = smoothstep(0.1, 0.5, fbm(uv, 2, 4, 92));
+  return {
+    albedo: vec3(0.62).mul(float(0.92).add(weave.mul(0.08))).mul(float(1).sub(dirt.mul(0.35))),
+    rough: float(0.72),
+    height: clamp(crease.mul(0.6).add(weave.mul(0.08)), 0, 1),
+    cavity: float(0.8).add(crease.mul(0.2)),
+  };
+}
+
+const RECIPES: ((uv: N) => Surface)[] = [concrete, plaster, asphalt, paving, mosaic, paintedMetal, rust, corrugated, rubble, tarp];
+
+// ---------------------------------------------------------------------------------------------------------------
+
+export async function bakeMaterialTextures(renderer: THREE.WebGPURenderer, size: number, anisotropy = 8): Promise<MaterialTextures> {
+  const t0 = performance.now();
+  const mk = (type: THREE.TextureDataType) => {
+    const t = new THREE.StorageArrayTexture(size, size, LAYER_COUNT);
+    t.type = type;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.magFilter = THREE.LinearFilter;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps = true;
+    t.mipmapsAutoUpdate = true;
+    t.anisotropy = anisotropy;
+    return t;
+  };
+  const albedo = mk(THREE.UnsignedByteType);
+  const detail = mk(THREE.UnsignedByteType);
+  const scratch = new THREE.StorageArrayTexture(size, size, LAYER_COUNT);
+  scratch.type = THREE.HalfFloatType;
+  scratch.minFilter = scratch.magFilter = THREE.NearestFilter;
+  scratch.generateMipmaps = false;
+
+  const S = size;
+
+  const passes: THREE.ComputeNode[] = [];
+  for (let L = 0; L < LAYER_COUNT; L++) {
+    const fn = Fn(() => {
+      const x = instanceIndex.mod(S);
+      const y = instanceIndex.div(S);
+      const uv = vec2(float(x).add(0.5), float(y).add(0.5)).div(S);
+      const at = uvec2(x, y);
+      if (L === LAYER.MACRO) {
+        const blot = fbm(uv, 3, 5, 201).mul(0.5).add(0.5);
+        const streak = pnoise2(uv, 32, 2, 202).mul(0.7).add(pnoise2(uv, 64, 4, 203).mul(0.3));
+        const organic = smoothstep(0.45, 0.7, fbm(uv, 5, 5, 204).mul(0.5).add(0.5)).mul(float(1).sub(worley(uv, 12, 205).x.mul(0.6)));
+        const puddle = fbm(uv, 4, 4, 206).mul(0.5).add(0.5);
+        textureStore(storageTexture(albedo).depth(int(L)), at, vec4(blot, streak, organic, puddle)).toWriteOnly();
+        textureStore(storageTexture(scratch).depth(int(L)), at, vec4(0.5, 1, 0, 0)).toWriteOnly();
+        return;
+      }
+      const s = RECIPES[L](uv);
+      textureStore(storageTexture(albedo).depth(int(L)), at, vec4(sqrt(clamp(s.albedo, 0, 1)), clamp(s.rough, 0.02, 1))).toWriteOnly();
+      textureStore(storageTexture(scratch).depth(int(L)), at, vec4(s.height, s.cavity, 0, 0)).toWriteOnly();
+    });
+    passes.push(fn().compute(S * S));
+  }
+  // Normals from heights (wrapping central differences). Strength in normal units per height unit per texel.
+  const normals = Fn(() => {
+    const x = instanceIndex.mod(S);
+    const y = instanceIndex.div(S).mod(S);
+    const L = instanceIndex.div(S * S);
+    const ix = int(x);
+    const iy = int(y);
+    const ld = (dx: number, dy: number) =>
+      textureLoad(scratch, ivec2(mod(ix.add(dx + S), int(S)), mod(iy.add(dy + S), int(S)))).depth(int(L)).x;
+    const c = textureLoad(scratch, ivec2(ix, iy)).depth(int(L));
+    const strength = float(S / 512).mul(9.0);
+    const dx = ld(1, 0).sub(ld(-1, 0)).mul(strength);
+    const dy = ld(0, 1).sub(ld(0, -1)).mul(strength);
+    const n = normalize(vec3(dx.negate(), dy.negate(), 1));
+    textureStore(storageTexture(detail).depth(int(L)), uvec2(x, y), vec4(n.x.mul(0.5).add(0.5), n.y.mul(0.5).add(0.5), c.x, c.y)).toWriteOnly();
+  });
+  for (const p of passes) await renderer.computeAsync(p);
+  await renderer.computeAsync(normals().compute(S * S * LAYER_COUNT));
+  // Wait for the GPU so the measured time is the real bake time.
+  const device = (renderer.backend as unknown as { device?: GPUDevice }).device;
+  if (device) await device.queue.onSubmittedWorkDone();
+  scratch.dispose();
+  return { albedo, detail, size, bakeMs: Math.round(performance.now() - t0) };
+}

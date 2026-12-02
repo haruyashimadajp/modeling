@@ -5,13 +5,16 @@ import { createRenderer, applyPixelRatio, TONE_MAPPINGS } from './core/renderer'
 import { StatsOverlay } from './core/stats';
 import { createPostPipeline, postOptionsFromPreset } from './post/pipeline';
 import { buildTestScene } from './core/testScene';
+import { buildTextureScene } from './core/textureScene';
+import { bakeMaterialTextures, LAYER_COUNT, type MaterialTextures } from './materials/textures';
+import { uniform } from 'three/tsl';
 import { setProgress, finishLoading, failLoading } from './ui/loading';
 import { Clock } from './core/loop';
 import { LANDMARKS } from './core/params';
 import { generateInWorker } from './gen/client';
 import type { CityData, Viewpoint } from './gen/types';
 import { buildCityScene } from './world/city';
-import { createSky, FOG } from './lighting/sky';
+import { createSky, createSkyEnvironment, FOG } from './lighting/sky';
 import { LightPool } from './lighting/lightPool';
 import { ClusteredCityLights } from './lighting/clustered';
 import { CollisionWorld } from './player/collision';
@@ -33,7 +36,8 @@ async function buildCity(
   camera: THREE.PerspectiveCamera,
   canvas: HTMLCanvasElement,
   post: () => PostPipeline,
-): Promise<Content & { city: CityData }> {
+  renderer: THREE.WebGPURenderer,
+): Promise<Content & { city: CityData; bakeMs?: number }> {
   const t0 = performance.now();
   const city = await generateInWorker({ seed: params.seed, backdropDensity: preset.backdropDensity, ao: true }, (f, label) =>
     setProgress(0.05 + f * 0.85, `generating: ${label}`),
@@ -41,14 +45,27 @@ async function buildCity(
   setProgress(0.92, 'building scene');
   console.info(`city seed ${city.seed} hash ${city.hash} generated in ${(performance.now() - t0).toFixed(0)} ms`, city.stats);
   if (city.routeIssues.length) console.warn('route issues', city.routeIssues);
-  const cs = buildCityScene(city, preset.planarReflection);
+  // Procedural material arrays (compute; WebGPU only).
+  let tex: MaterialTextures | null = null;
+  if (!params.webgl) {
+    setProgress(0.9, 'baking materials');
+    tex = await bakeMaterialTextures(renderer, preset.materialRes, Number(new URLSearchParams(location.search).get('aniso') ?? 8));
+    console.info(`material bake ${tex.bakeMs} ms at ${tex.size}px x ${LAYER_COUNT} layers`);
+  }
+  const simTime = uniform(0);
+  const cs = buildCityScene(city, preset.planarReflection, tex, simTime);
   scene.add(cs.group);
   scene.add(createSky());
+  if (!params.webgl) {
+    scene.environment = createSkyEnvironment(renderer);
+    scene.environmentIntensity = 1.0;
+  }
   const fog = new THREE.FogExp2(FOG, 0.0045);
   scene.fog = fog;
   // Ambient: low overcast lit by city glow above (dim blue-mauve), blue-black bounce from below. The baked
   // AO x sky-visibility term (surf.y) takes it away in alleys and gaps, so light comes in pools from lamps.
-  scene.add(new THREE.HemisphereLight(new THREE.Color(0.07, 0.075, 0.13), new THREE.Color(0.006, 0.01, 0.024), 0.95));
+  // With the sky environment map (WebGPU) the hemisphere only adds the blue-black ground bounce and a little fill.
+  scene.add(new THREE.HemisphereLight(new THREE.Color(0.07, 0.075, 0.13), new THREE.Color(0.006, 0.01, 0.024), params.webgl ? 0.95 : 0.45));
   const clustered = preset.lighting === 'clustered' && !params.webgl;
   const pool = clustered ? null : new LightPool(city.lights, preset.maxLights, scene, 1);
   const cl = clustered ? new ClusteredCityLights(city.lights, scene, 1) : null;
@@ -130,7 +147,9 @@ async function buildCity(
     city,
     lightCount: pool ? pool.lights.length : cl!.lights.length,
     lightsInView: () => (cl ? cl.countInView(camera) : pool!.lights.length),
-    update(_time: number, dt: number) {
+    bakeMs: tex?.bakeMs,
+    update(time: number, dt: number) {
+      simTime.value = time;
       if (fixedCam) {
         camera.position.set(fixedCam.pos.x, fixedCam.pos.y, fixedCam.pos.z);
         camera.rotation.set(fixedCam.pitch, fixedCam.yaw, 0, 'YXZ');
@@ -197,10 +216,16 @@ async function main(): Promise<void> {
   if (params.scene === 'test') {
     const t = buildTestScene(scene, camera);
     content = { lightCount: t.lightCount, update: (time) => t.update(time) };
+  } else if (params.scene === 'textures') {
+    const tex = await bakeMaterialTextures(renderer, preset.materialRes, Number(new URLSearchParams(location.search).get('aniso') ?? 8));
+    console.info(`material bake ${tex.bakeMs} ms at ${tex.size}px`);
+    info = { bakeMs: tex.bakeMs };
+    buildTextureScene(scene, camera, tex);
+    content = { lightCount: 0, update: () => undefined };
   } else {
-    const c = await buildCity(params, preset, scene, camera, renderer.domElement, () => post);
+    const c = await buildCity(params, preset, scene, camera, renderer.domElement, () => post, renderer);
     content = c;
-    info = { seed: c.city.seed, hash: c.city.hash, view: params.view ?? 'entry', ...c.city.stats };
+    info = { seed: c.city.seed, hash: c.city.hash, view: params.view ?? 'entry', bakeMs: c.bakeMs, ...c.city.stats };
   }
 
   // eslint-disable-next-line prefer-const
@@ -260,7 +285,7 @@ async function main(): Promise<void> {
         // (a GPU stall then surfaces as a timeout here instead of a hung screenshot).
         renderer.setAnimationLoop(null);
         const shotInfo = {
-          backend, preset: preset.name, frames: clock.frame, hash: info.hash, genMs: info.ms_total,
+          backend, preset: preset.name, frames: clock.frame, hash: info.hash, genMs: info.ms_total, bakeMs: info.bakeMs,
           tris: renderer.info.render.triangles, draws: renderer.info.render.drawCalls,
           lighting: params.webgl ? 'pool' : preset.lighting, lights: content.lightCount, lightsInView: content.lightsInView?.(),
           compileMs, firstFrameMs: Math.round(timing.first), frameMs: Math.round(timing.avg),

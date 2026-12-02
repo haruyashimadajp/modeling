@@ -31,7 +31,7 @@ export function bakeAO(chunks: ChunkData[], bvh: MeshBVH, onProgress?: (f: numbe
   const ray = new Ray();
   const o = new Vector3();
   const d = new Vector3();
-  const cache = new Map<string, number>();
+  const cache = new Map<string, [number, number]>();
   let done = 0;
   const total = chunks.reduce((s, c) => s + c.position.length / 3, 0);
   for (const c of chunks) {
@@ -44,8 +44,8 @@ export function bakeAO(chunks: ChunkData[], bvh: MeshBVH, onProgress?: (f: numbe
       const ny = c.normal[i * 3 + 1];
       const nz = c.normal[i * 3 + 2];
       const key = `${Math.round(px * 20)},${Math.round(py * 20)},${Math.round(pz * 20)},${Math.round(nx * 4)},${Math.round(ny * 4)},${Math.round(nz * 4)}`;
-      let ao = cache.get(key);
-      if (ao === undefined) {
+      let res = cache.get(key);
+      if (res === undefined) {
         // Tangent frame.
         const tx = Math.abs(ny) < 0.9 ? -nz : 0;
         const ty = Math.abs(ny) < 0.9 ? 0 : nz;
@@ -74,10 +74,12 @@ export function bakeAO(chunks: ChunkData[], bvh: MeshBVH, onProgress?: (f: numbe
           }
         }
         const sky = skyW > 0 ? skyOpen / skyW : 0.3;
-        ao = Math.max(0, 1 - (occ / DIRS) * 1.35) * (0.22 + 0.78 * sky);
-        cache.set(key, ao);
+        res = [Math.max(0, 1 - (occ / DIRS) * 1.35) * (0.22 + 0.78 * sky), sky];
+        cache.set(key, res);
       }
-      c.surf[i * 4 + 1] = Math.round(ao * 255);
+      c.surf[i * 4 + 1] = Math.round(res[0] * 255);
+      // Raw sky visibility (rain exposure for wetness). Down-facing surfaces get none.
+      c.surf[i * 4 + 3] = Math.round((ny < -0.5 ? 0 : res[1]) * 255);
       done++;
     }
     onProgress?.(done / total);

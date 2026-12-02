@@ -194,11 +194,17 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
   buildCollapse(C);
 
   function buildTowerShell(t: Tower, exclude: Rect | null): void {
-    const mat = t.role === 'annex' ? MAT.PLASTER : (t.id % 3 === 0 ? MAT.CONCRETE_DARK : MAT.CONCRETE);
+    // Facade family per tower (walls carry procedural windows + interior mapping).
+    const fam = hash3f(layout.seed, t.id, 77);
+    const facMat = t.role === 'annex' || fam < 0.3 ? MAT.FACADE_PLASTER : fam < 0.55 ? MAT.FACADE_TILE : MAT.FACADE_CONCRETE;
+    const wallBox = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => {
+      mb.box(x0, y0, z0, x1, y1, z1, facMat, { ...WALL_SEG, skip: ['ny'], facade: true });
+      cb.box(x0, y0, z0, x1, y1, z1);
+    };
     for (let ti = 0; ti < t.tiers.length; ti++) {
       const tier = t.tiers[ti];
       const pieces = exclude ? subtractRect(tier.rect, exclude) : [tier.rect];
-      for (const p of pieces) solid(p.x0, tier.y0, p.z0, p.x1, tier.y1, p.z1, mat, ['ny']);
+      for (const p of pieces) wallBox(p.x0, tier.y0, p.z0, p.x1, tier.y1, p.z1);
       // Floor bands (slab edges) every floor, skipping where the stair core sits.
       for (let y = tier.y0 + FLOOR_H; y < tier.y1 - 0.5; y += FLOOR_H) {
         edgeBoxes(tier.rect, y - 0.27, y - 0.02, 0.1, 0, MAT.SLAB, exclude, false);
@@ -221,7 +227,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
       else if (c.face === 'W') [x0, x1, z0, z1] = [r.x0 - c.depth, r.x0, c.a0, c.a1];
       else if (c.face === 'S') [x0, x1, z0, z1] = [c.a0, c.a1, r.z1, r.z1 + c.depth];
       else [x0, x1, z0, z1] = [c.a0, c.a1, r.z0 - c.depth, r.z0];
-      solid(x0, c.y0, z0, x1, c.y1, z1, mat);
+      wallBox(x0, c.y0, z0, x1, c.y1, z1);
       // slab lip under and on top of the box
       mb.box(x0 - 0.06, c.y0 - 0.18, z0 - 0.06, x1 + 0.06, c.y0, z1 + 0.06, MAT.SLAB, { segU: BAY });
       mb.box(x0 - 0.04, c.y1, z0 - 0.04, x1 + 0.04, c.y1 + 0.5, z1 + 0.04, MAT.CONCRETE_DARK, { segU: BAY, skip: ['ny'] });

@@ -3,10 +3,9 @@
 // ColliderBuilder emits a triangle soup for the collision BVH. Both are plain arrays: worker friendly.
 
 import type { ChunkData, Vec3 } from './types';
-import { CHUNK, CHUNK_Y } from './types';
+import { CHUNK, CHUNK_Y, FLOOR_H } from './types';
 
 const FAR = 48;
-import { hash3f } from './rng';
 import { dhypot } from './dmath';
 
 export type V3 = [number, number, number];
@@ -15,6 +14,7 @@ class Acc {
   pos: number[] = [];
   nrm: number[] = [];
   surf: number[] = [];
+  fac: number[] = [];
   idx: number[] = [];
   constructor(public cx: number, public cy: number, public cz: number) {}
 }
@@ -25,6 +25,8 @@ export interface FaceOpts {
   segV?: number;
   /** Override the alive value (0..1) instead of sampling the zone function. */
   alive?: number;
+  /** Emit facade coordinates (windows): u in bays (wall length split into ~1.2 m bays), v = y / FLOOR_H. */
+  facade?: boolean;
 }
 
 export class MeshBuilder {
@@ -49,18 +51,22 @@ export class MeshBuilder {
   }
 
   /** Raw quad, corners CCW seen from the normal side. */
-  rawQuad(p0: V3, p1: V3, p2: V3, p3: V3, n: V3, mat: number, alive?: number): void {
+  rawQuad(p0: V3, p1: V3, p2: V3, p3: V3, n: V3, mat: number, alive?: number, fac?: [number, number][]): void {
     const cx = (p0[0] + p1[0] + p2[0] + p3[0]) / 4;
     const cy = (p0[1] + p1[1] + p2[1] + p3[1]) / 4;
     const cz = (p0[2] + p1[2] + p2[2] + p3[2]) / 4;
     const a = this.acc(cx, cy, cz);
     const base = a.pos.length / 3;
-    const variation = Math.floor(hash3f(Math.round(cx * 7), Math.round(cy * 7), Math.round(cz * 7)) * 255);
-    for (const p of [p0, p1, p2, p3]) {
+    const ps = [p0, p1, p2, p3];
+    for (let k = 0; k < 4; k++) {
+      const p = ps[k];
       a.pos.push(p[0], p[1], p[2]);
       a.nrm.push(n[0], n[1], n[2]);
       const al = alive ?? this.aliveAt(p[0], p[1], p[2]);
-      a.surf.push(mat, 255, Math.round(al * 255), variation);
+      // ao and sky are filled by the AO bake (255 = open until baked)
+      a.surf.push(mat, 255, Math.round(al * 255), 255);
+      if (fac) a.fac.push(fac[k][0], fac[k][1]);
+      else a.fac.push(-1, -1);
     }
     a.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
     this.quads++;
@@ -71,6 +77,8 @@ export class MeshBuilder {
     if (hu <= 1e-4 || hv <= 1e-4) return;
     const su = Math.max(1, Math.ceil((hu * 2) / (o.segU ?? 1e9) - 1e-6));
     const sv = Math.max(1, Math.ceil((hv * 2) / (o.segV ?? 1e9) - 1e-6));
+    // Facade coordinates: the wall is split into whole bays of ~1.2 m so windows never straddle a corner.
+    const bayW = (hu * 2) / Math.max(1, Math.round((hu * 2) / 1.2));
     for (let j = 0; j < sv; j++) {
       const v0 = -hv + (2 * hv * j) / sv;
       const v1 = -hv + (2 * hv * (j + 1)) / sv;
@@ -82,7 +90,11 @@ export class MeshBuilder {
           c[1] + u[1] * uu + v[1] * vv,
           c[2] + u[2] * uu + v[2] * vv,
         ];
-        this.rawQuad(P(u0, v0), P(u1, v0), P(u1, v1), P(u0, v1), n, mat, o.alive);
+        if (o.facade) {
+          const q = [P(u0, v0), P(u1, v0), P(u1, v1), P(u0, v1)];
+          const F = (uu: number, p: V3): [number, number] => [(uu + hu) / bayW, p[1] / FLOOR_H];
+          this.rawQuad(q[0], q[1], q[2], q[3], n, mat, o.alive, [F(u0, q[0]), F(u1, q[1]), F(u1, q[2]), F(u0, q[3])]);
+        } else this.rawQuad(P(u0, v0), P(u1, v0), P(u1, v1), P(u0, v1), n, mat, o.alive);
       }
     }
   }
@@ -97,7 +109,7 @@ export class MeshBuilder {
     const hy = (y1 - y0) / 2;
     const hz = (z1 - z0) / 2;
     const s = o.skip ?? [];
-    const wall = { segU: o.segU, segV: o.segV, alive: o.alive };
+    const wall = { segU: o.segU, segV: o.segV, alive: o.alive, facade: o.facade };
     const flat = { segU: o.segU, segV: o.segU, alive: o.alive };
     if (!s.includes('px')) this.face([x1, cy, cz], [0, 0, -1], [0, 1, 0], hz, hy, [1, 0, 0], mat, wall);
     if (!s.includes('nx')) this.face([x0, cy, cz], [0, 0, 1], [0, 1, 0], hz, hy, [-1, 0, 0], mat, wall);
@@ -145,6 +157,7 @@ export class MeshBuilder {
         position: new Float32Array(a.pos),
         normal: new Float32Array(a.nrm),
         surf: new Uint8Array(a.surf),
+        fac: new Float32Array(a.fac),
         index: new Uint32Array(a.idx),
       });
     }

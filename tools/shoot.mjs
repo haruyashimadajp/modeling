@@ -39,7 +39,7 @@ const width = Number(args.width ?? 1280);
 const height = Number(args.height ?? 720);
 const frames = args.frames ?? '64';
 const timeoutMs = Number(args.timeout ?? 900) * 1000;
-const views = args.scene === 'test' ? ['test'] : (args.views ? args.views.split(',') : ALL_VIEWS);
+const views = args.scene === 'test' || args.scene === 'textures' ? [args.scene] : (args.views ? args.views.split(',') : ALL_VIEWS);
 const pngDir = resolve(root, args.pngdir ?? 'tmp/shots');
 const jpgDir = args.phase ? resolve(root, `docs/shots/phase-${args.phase}`) : null;
 mkdirSync(pngDir, { recursive: true });
@@ -104,7 +104,7 @@ async function analyse(browser, png, maxBytes) {
 
 // The browser worker must produce the same city as Node (structural hash; AO is excluded from it).
 let expectedHash = null;
-if (args.scene !== 'test' && !args.nohash) {
+if (args.scene !== 'test' && args.scene !== 'textures' && !args.nohash) {
   const { spawnSync } = await import('node:child_process');
   const r = spawnSync('npx', ['tsx', 'tools/gen-hash.ts', String(seed), preset], { cwd: root, encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1' } });
   expectedHash = (r.stdout || '').trim().split('\n').pop() || null;
@@ -124,7 +124,7 @@ try {
   for (const view of views) {
     const tag = `${view}${args.webgl ? '-webgl' : ''}`;
     const q = new URLSearchParams({ preset, seed, shot: '1', frames });
-    if (view === 'test') q.set('scene', 'test');
+    if (view === 'test' || view === 'textures') q.set('scene', view);
     else q.set('view', view);
     if (args.webgl) q.set('webgl', '1');
     if (args.debug) q.set('debug', '1');

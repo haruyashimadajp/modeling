@@ -10,9 +10,10 @@
 import * as THREE from 'three/webgpu';
 import {
   mrt, output, pass, velocity, renderOutput, screenCoordinate, frameId, hash, vec3, vec4, float, uniform,
-  Fn, min, max, mix, select, smoothstep, luminance, uint,
+  Fn, min, max, mix, select, smoothstep, luminance, uint, normalView, packNormalToRGB, unpackRGBToNormal, vec2, sample,
 } from 'three/tsl';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
+import { ssr } from 'three/addons/tsl/display/SSRNode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import type { Preset } from '../core/presets';
 
@@ -26,6 +27,8 @@ export interface PostOptions {
   toneMapping: THREE.ToneMapping | 'neutral';
   dither: boolean;
   exposure: number;
+  /** Screen-space reflections for wet ground (0 = off, else resolution scale of the SSR pass). */
+  ssr: number;
 }
 
 export interface PostPipeline {
@@ -79,6 +82,7 @@ export function postOptionsFromPreset(preset: Preset, toneMapping: THREE.ToneMap
     toneMapping,
     dither: true,
     exposure: preset.exposure,
+    ssr: preset.ssr ? preset.ssrScale : 0,
   };
 }
 
@@ -135,8 +139,39 @@ export function createPostPipeline(
     disposeOwned();
     const scenePass = pass(scene, camera);
     owned.push(scenePass);
-    if (o.taa) scenePass.setMRT(mrt({ output, velocity }));
-    const color = scenePass.getTextureNode('output');
+    // MRT: colour, velocity (TRAA), and for SSR a view normal + (reflectivity, roughness) pair. Materials that
+    // want SSR (the uber material) override `refl` through their own mrtNode; everything else reflects nothing.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const outputs: Record<string, any> = { output };
+    if (o.taa) outputs.velocity = velocity;
+    if (o.ssr > 0) {
+      outputs.normal = packNormalToRGB(normalView);
+      outputs.refl = vec2(0, 1);
+    }
+    if (o.taa || o.ssr > 0) scenePass.setMRT(mrt(outputs));
+    if (o.ssr > 0) {
+      scenePass.getTexture('normal').type = THREE.UnsignedByteType;
+      scenePass.getTexture('refl').type = THREE.UnsignedByteType;
+    }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let color: any = scenePass.getTextureNode('output');
+    if (o.ssr > 0) {
+      const refl = scenePass.getTextureNode('refl');
+      const nTex = scenePass.getTextureNode('normal');
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const nrm = sample((uvN: any) => unpackRGBToNormal(nTex.sample(uvN).rgb));
+      const s = ssr(color, scenePass.getTextureNode('depth'), nrm, {
+        metalnessNode: refl.r,
+        roughnessNode: refl.g,
+        camera,
+      });
+      s.resolutionScale = o.ssr;
+      s.maxDistance.value = 30;
+      s.thickness.value = 0.35;
+      s.quality.value = 0.5;
+      owned.push(s);
+      color = color.add(s.rgb);
+    }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let hdr: any = color;
     if (o.taa) {

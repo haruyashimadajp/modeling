@@ -20,8 +20,8 @@ export interface AppParams {
   frames: number;
   /** Optional override of the internal resolution scale. */
   scale: number | null;
-  /** 'city' (default) or 'test' (Phase 0 renderer test scene). */
-  scene: 'city' | 'test';
+  /** 'city' (default), 'test' (Phase 0 renderer test scene) or 'textures' (baked material arrays). */
+  scene: 'city' | 'test' | 'textures';
   /** Tone mapping operator: neutral (soft-toe custom, default), neutral-stock, agx, aces. */
   tm: 'neutral' | 'neutral-stock' | 'agx' | 'aces';
   /** Shot mode only: let simulation time run (to check TAA under motion). */
@@ -58,7 +58,7 @@ export function readParams(search: string = window.location.search): AppParams {
     time: q.get('time') && Number.isFinite(Number(q.get('time'))) ? Number(q.get('time')) : 12.5,
     frames: Math.max(1, parseIntSafe(q.get('frames'), 64)),
     scale,
-    scene: q.get('scene') === 'test' ? 'test' : 'city',
+    scene: q.get('scene') === 'test' ? 'test' : q.get('scene') === 'textures' ? 'textures' : 'city',
     tm: (['neutral-stock', 'agx', 'aces'] as const).find((t) => t === q.get('tm')) ?? 'neutral',
     motion: flag('motion'),
     overrides: {

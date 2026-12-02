@@ -87,12 +87,15 @@ export function generateCity(opts: GenOptions, progress: Progress = () => undefi
     for (let i = 0; i < qn.length; i++) qn[i] = Math.round(c.normal[i] * 1000);
     h = fnv(h, new Uint8Array(qn.buffer));
     const noAo = c.surf.slice();
-    const ao = new Uint8Array(noAo.length / 4);
-    for (let i = 0; i < ao.length; i++) {
-      ao[i] = noAo[i * 4 + 1];
+    const ao = new Uint8Array(noAo.length / 2);
+    for (let i = 0; i < noAo.length / 4; i++) {
+      ao[i * 2] = noAo[i * 4 + 1];
+      ao[i * 2 + 1] = noAo[i * 4 + 3];
       noAo[i * 4 + 1] = 0;
+      noAo[i * 4 + 3] = 0;
     }
     h = fnv(h, noAo);
+    h = fnv(h, q(c.fac, 1e4));
     hAo = fnv(hAo, ao);
     h = fnv(h, new Uint8Array(c.index.buffer));
   }

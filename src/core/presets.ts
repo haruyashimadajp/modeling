@@ -31,10 +31,14 @@ export interface Preset {
   backdropDensity: number;
   /** Tone-mapping exposure. */
   exposure: number;
+  /** Resolution of the baked material texture arrays (per layer, square). */
+  materialRes: number;
   /** Planar reflection of the flooded courtyard: resolution scale (0 = off). */
   planarReflection: number;
   /** Feature flags for later phases (wired as they are implemented). */
   ssr: boolean;
+  /** SSR pass resolution scale. */
+  ssrScale: number;
   gtao: boolean;
   grade: boolean;
   grain: boolean;
@@ -61,7 +65,9 @@ const low: Preset = {
   backdropDensity: 0.5,
   exposure: 1.25,
   planarReflection: 0.5,
+  materialRes: 512,
   ssr: true,
+  ssrScale: 0.5,
   gtao: true,
   grade: true,
   grain: false,
@@ -80,6 +86,7 @@ const medium: Preset = {
   volumetricFog: true,
   backdropDensity: 1,
   grain: true,
+  materialRes: 1024,
 };
 
 const high: Preset = {
@@ -87,6 +94,7 @@ const high: Preset = {
   name: 'high',
   resolutionScale: 1,
   targetPixels: 2560 * 1440,
+  ssrScale: 0.75,
   minResolutionScale: 0.6,
   // Pool size only matters with ?lights=pool or on the WebGL2 fallback (forward lights are unrolled into every lit
   // shader; ~100+ stalls). The default is clustered lighting with every generated light live.
@@ -102,11 +110,13 @@ export const PHOTO: Preset = {
   name: 'photo',
   resolutionScale: 1,
   targetPixels: 0,
+  ssrScale: 1,
   minResolutionScale: 1,
   dynamicResolution: false,
   maxLights: 64, // pool fallback only, see High
   shadowMapSize: 4096,
   planarReflection: 1,
+  materialRes: 2048,
 };
 
 export const PRESETS: Record<PresetName, Preset> = { low, medium, high };

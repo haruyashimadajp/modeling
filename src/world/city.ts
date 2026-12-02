@@ -3,6 +3,8 @@
 import * as THREE from 'three/webgpu';
 import type { CityData } from '../gen/types';
 import { createBlockoutMaterial } from '../materials/blockout';
+import { createUberMaterial } from '../materials/uber';
+import type { MaterialTextures } from '../materials/textures';
 import { createBackdrop } from './backdrop';
 import { positionWorld, cameraPosition, normalize, dot, float, pow, mix, vec3 } from 'three/tsl';
 import { reflector } from './ReflectorNodeRZ.js';
@@ -13,16 +15,23 @@ export interface CityScene {
   dispose(): void;
 }
 
-export function buildCityScene(city: CityData, reflectionScale: number): CityScene {
+export function buildCityScene(
+  city: CityData,
+  reflectionScale: number,
+  tex: MaterialTextures | null,
+  time: { value: number },
+): CityScene {
   const group = new THREE.Group();
   group.name = 'city';
-  const material = createBlockoutMaterial();
+  // Uber material when the baked texture arrays exist (WebGPU); flat blockout palette on the WebGL2 fallback.
+  const material = tex ? createUberMaterial({ tex, time }) : createBlockoutMaterial();
   const meshes: THREE.Mesh[] = [];
   for (const c of city.chunks) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(c.position, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(c.normal, 3));
     g.setAttribute('surf', new THREE.BufferAttribute(c.surf, 4, true));
+    g.setAttribute('fac', new THREE.BufferAttribute(c.fac, 2));
     g.setIndex(new THREE.BufferAttribute(c.index, 1));
     g.computeBoundingSphere();
     g.computeBoundingBox();

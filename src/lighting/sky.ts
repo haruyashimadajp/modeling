@@ -30,3 +30,16 @@ export function createSky(): THREE.Mesh {
   sky.renderOrder = -1;
   return sky;
 }
+
+/**
+ * Environment map for reflections / ambient specular: the city-glow sky dome prefiltered with PMREM, so wet
+ * surfaces and glass pick up the low orange-magenta overcast at grazing angles. Rendered once at load.
+ */
+export function createSkyEnvironment(renderer: THREE.WebGPURenderer): THREE.Texture {
+  const s = new THREE.Scene();
+  s.add(createSky());
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const rt = pmrem.fromScene(s, 0, 0.1, 2000);
+  pmrem.dispose();
+  return rt.texture;
+}

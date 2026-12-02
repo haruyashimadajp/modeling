@@ -6,7 +6,7 @@ self.onmessage = (e: MessageEvent<GenOptions>) => {
   try {
     const city = generateCity(e.data, (f, label) => self.postMessage({ type: 'progress', f, label }));
     const transfer: Transferable[] = [city.collider.buffer, city.water.buffer, city.backdrop.boxes.buffer];
-    for (const c of city.chunks) transfer.push(c.position.buffer, c.normal.buffer, c.surf.buffer, c.index.buffer);
+    for (const c of city.chunks) transfer.push(c.position.buffer, c.normal.buffer, c.surf.buffer, c.fac.buffer, c.index.buffer);
     (self as unknown as Worker).postMessage({ type: 'done', city }, transfer);
   } catch (err) {
     self.postMessage({ type: 'error', message: err instanceof Error ? `${err.message}\n${err.stack}` : String(err) });

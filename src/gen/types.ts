@@ -30,9 +30,13 @@ export const MAT = {
   EMISSIVE_CYAN: 16,
   EMISSIVE_MAGENTA: 17,
   EMISSIVE_AMBER: 18,
+  /** Tower walls with procedural windows + interior mapping (Phase 2; Phase 3 adds real facade geometry). */
+  FACADE_CONCRETE: 19,
+  FACADE_PLASTER: 20,
+  FACADE_TILE: 21,
 } as const;
 export type MatId = (typeof MAT)[keyof typeof MAT];
-export const MAT_COUNT = 19;
+export const MAT_COUNT = 22;
 
 export interface Rect {
   x0: number;
@@ -200,8 +204,10 @@ export interface ChunkData {
   cz: number;
   position: Float32Array;
   normal: Float32Array;
-  /** unorm8x4: matId/255, ao, alive, variation */
+  /** unorm8x4: matId/255, ao (short-range AO x sky term, for ambient), alive, sky visibility (for wetness) */
   surf: Uint8Array;
+  /** Facade coordinates per vertex: (bay coordinate along the wall, floor coordinate = y / FLOOR_H); -1 = none. */
+  fac: Float32Array;
   index: Uint32Array;
 }
 
