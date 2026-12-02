@@ -1,5 +1,7 @@
 # PROGRESS
 
+Handoff summary for planning: `docs/HANDOFF-phase-0-1.md`.
+
 Phase log for PLAN.md. Newest phase last.
 
 ## Phase 0: Scaffold
