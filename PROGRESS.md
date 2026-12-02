@@ -229,6 +229,33 @@ similar across seeds (Phase 3), stairwell khaki cast (Phase 2), bookcase-regular
   bridge gap, market, entry alley). Facades are still blank slabs: the detail rule is Phase 3's acceptance.
 - Generation time: 6-7 s in the Chromium worker in this (slow, software) container, dominated by AO.
 
+## Phase 1.5: audit fixes
+
+Owner decisions on the Phase 0-1 handoff are recorded in PLAN.md (Changelog).
+
+### Task 1: determinism
+- `dhypot` added to `src/gen/dmath.ts`; all 13 `Math.hypot` calls in src/gen replaced.
+- test:gen now fails if src/gen uses any Math member outside {sqrt, abs, floor, ceil, round, trunc, min, max, sign,
+  fround, imul, PI} or the `**` operator (comments stripped; verified it catches a planted `Math.cos` and `**`).
+- test:gen seeds 1-20 pass; browser worker hash == Node hash on seeds 1, 2, 4.
+
+### Task 2: clustered lighting spike (r187 `examples/jsm/lighting/ClusteredLighting.js`)
+Result: **works; now the default.** Every generated light is a live PointLight (145 on seed 1) shaded by
+ClusteredLighting (Forward+, per-cluster light lists built in compute). The courtyard reflector's nested render
+works (ClusteredLighting keeps a separate cluster grid per nesting level). The shadow-casting floodlight stays on
+the default per-material path (ClusteredLightsNode skips `castShadow` lights). The pool remains as `?lights=pool`
+and is used automatically on the WebGL2 fallback (no compute). No artefacts in side-by-side shots.
+
+Measured headless (Chromium, software WebGPU/SwiftShader, 1280x720, seed 1, 12-frame shots). These are software
+rendering numbers for relative comparison only, not Mac performance:
+
+| preset | lighting | live lights | lights touching entry view | compile (`compileAsync`) entry / courtyard | frame time entry / courtyard |
+|---|---|---|---|---|---|
+| Low | clustered | 145 | 129 | 175 / 161 ms | 2.73 / 2.20 s |
+| Low | pool (24) | 24 | 24 | 330 / 442 ms | 2.59 / 2.39 s |
+| High | clustered | 145 | 129 | 167 / 151 ms | 2.91 / 2.74 s |
+| High | pool (64) | 64 | 64 | 978 / 1031 ms | 5.66 / 4.94 s |
+
 ## Decisions
 
 - Headless path is real WebGPU (SwiftShader Vulkan) rather than the WebGL2 fallback, so compute and storage

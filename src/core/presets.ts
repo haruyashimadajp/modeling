@@ -18,7 +18,10 @@ export interface Preset {
   bloomStrength: number;
   bloomRadius: number;
   bloomThreshold: number;
-  /** Max number of dynamic point lights in the scene. */
+  /** Light shading: 'clustered' = every generated light live via ClusteredLighting (WebGPU); 'pool' = a fixed
+   *  pool of maxLights forward point lights reassigned around the camera (fallback, and the WebGL2 path). */
+  lighting: 'clustered' | 'pool';
+  /** Pool size when lighting = 'pool'. */
   maxLights: number;
   /** Shadow map size for the few shadow casting lights (0 = no shadows). */
   shadowMapSize: number;
@@ -51,6 +54,7 @@ const low: Preset = {
   bloomStrength: 0.35,
   bloomRadius: 0.25,
   bloomThreshold: 0.9,
+  lighting: 'clustered',
   maxLights: 24,
   shadowMapSize: 1024,
   volumetricFog: false,
@@ -84,8 +88,8 @@ const high: Preset = {
   resolutionScale: 1,
   targetPixels: 2560 * 1440,
   minResolutionScale: 0.6,
-  // Forward point lights are unrolled into every lit shader (main + reflection pass); beyond ~100 the shader
-  // stalls even headless. Capped until Phase 4's clustered lighting; the pool picks the most relevant.
+  // Pool size only matters with ?lights=pool or on the WebGL2 fallback (forward lights are unrolled into every lit
+  // shader; ~100+ stalls). The default is clustered lighting with every generated light live.
   maxLights: 64,
   shadowMapSize: 2048,
   backdropDensity: 1.5,
@@ -100,7 +104,7 @@ export const PHOTO: Preset = {
   targetPixels: 0,
   minResolutionScale: 1,
   dynamicResolution: false,
-  maxLights: 64, // see High; Phase 4 clustered lighting raises this
+  maxLights: 64, // pool fallback only, see High
   shadowMapSize: 4096,
   planarReflection: 1,
 };

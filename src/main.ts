@@ -13,6 +13,7 @@ import type { CityData, Viewpoint } from './gen/types';
 import { buildCityScene } from './world/city';
 import { createSky, FOG } from './lighting/sky';
 import { LightPool } from './lighting/lightPool';
+import { ClusteredCityLights } from './lighting/clustered';
 import { CollisionWorld } from './player/collision';
 import { PlayerController } from './player/controller';
 import { Input } from './player/input';
@@ -21,6 +22,7 @@ import type { PostPipeline } from './post/pipeline';
 
 interface Content {
   lightCount: number;
+  lightsInView?: () => number;
   update(time: number, dt: number): void;
 }
 
@@ -47,7 +49,9 @@ async function buildCity(
   // Ambient: low overcast lit by city glow above (dim blue-mauve), blue-black bounce from below. The baked
   // AO x sky-visibility term (surf.y) takes it away in alleys and gaps, so light comes in pools from lamps.
   scene.add(new THREE.HemisphereLight(new THREE.Color(0.07, 0.075, 0.13), new THREE.Color(0.006, 0.01, 0.024), 0.95));
-  const pool = new LightPool(city.lights, preset.maxLights, scene, 1);
+  const clustered = preset.lighting === 'clustered' && !params.webgl;
+  const pool = clustered ? null : new LightPool(city.lights, preset.maxLights, scene, 1);
+  const cl = clustered ? new ClusteredCityLights(city.lights, scene, 1) : null;
   city.heroLights.forEach((h, i) => {
     const sp = new THREE.SpotLight(new THREE.Color(...h.color), h.intensity, h.distance, h.angle, h.penumbra, 2);
     sp.position.set(h.pos.x, h.pos.y, h.pos.z);
@@ -124,7 +128,8 @@ async function buildCity(
   const sens = 0.0022;
   return {
     city,
-    lightCount: pool.lights.length,
+    lightCount: pool ? pool.lights.length : cl!.lights.length,
+    lightsInView: () => (cl ? cl.countInView(camera) : pool!.lights.length),
     update(_time: number, dt: number) {
       if (fixedCam) {
         camera.position.set(fixedCam.pos.x, fixedCam.pos.y, fixedCam.pos.z);
@@ -140,7 +145,7 @@ async function buildCity(
         camera.position.copy(eyeV);
         camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
       }
-      pool.update(camera, dt);
+      pool?.update(camera, dt);
     },
   };
 }
@@ -168,6 +173,7 @@ async function main(): Promise<void> {
     taa: params.overrides.taa ?? base.taa,
     bloom: params.overrides.bloom ?? base.bloom,
     planarReflection: params.overrides.refl ?? base.planarReflection,
+    lighting: params.overrides.lights ?? base.lighting,
   };
   if (params.shot) document.body.classList.add('shot');
   if (params.debug) document.body.classList.add('debug');
@@ -229,11 +235,22 @@ async function main(): Promise<void> {
     );
   watchDpr();
 
+  // Explicit pipeline compile (measured; it would otherwise happen inside the first frames).
+  const tCompile = performance.now();
+  await renderer.compileAsync(scene, camera);
+  const compileMs = Math.round(performance.now() - tCompile);
   finishLoading();
+  const timing = { t0: 0, first: 0, mid: 0, avg: 0 };
   const clock = new Clock(params.shot && !params.motion, params.time, params.shot && params.motion ? 1 / 30 : 0);
   renderer.setAnimationLoop(() => {
     try {
       clock.tick();
+      // Headless timing: first frame (pipeline/shader compile) and the average of the second half of the shot.
+      const now = performance.now();
+      if (clock.frame === 1) timing.t0 = now;
+      if (clock.frame === 2) timing.first = now - timing.t0;
+      if (clock.frame === Math.ceil(params.frames / 2)) timing.mid = now;
+      if (clock.frame === params.frames) timing.avg = (now - timing.mid) / Math.max(1, params.frames - Math.ceil(params.frames / 2));
       content.update(clock.time, clock.dt);
       post.render();
       stats?.frame(clock.frameMs, content.lightCount);
@@ -242,7 +259,12 @@ async function main(): Promise<void> {
         // Stop rendering so every capture of this page sees the same frame, and wait for the GPU to finish
         // (a GPU stall then surfaces as a timeout here instead of a hung screenshot).
         renderer.setAnimationLoop(null);
-        const shotInfo = { backend, preset: preset.name, frames: clock.frame, hash: info.hash, genMs: info.ms_total, tris: renderer.info.render.triangles, draws: renderer.info.render.drawCalls };
+        const shotInfo = {
+          backend, preset: preset.name, frames: clock.frame, hash: info.hash, genMs: info.ms_total,
+          tris: renderer.info.render.triangles, draws: renderer.info.render.drawCalls,
+          lighting: params.webgl ? 'pool' : preset.lighting, lights: content.lightCount, lightsInView: content.lightsInView?.(),
+          compileMs, firstFrameMs: Math.round(timing.first), frameMs: Math.round(timing.avg),
+        };
         const device = (renderer.backend as unknown as { device?: GPUDevice }).device;
         const idle = device ? device.queue.onSubmittedWorkDone() : Promise.resolve();
         const timeout = new Promise<never>((_, rej) => setTimeout(() => rej(new Error('GPU did not go idle within 60 s')), 60000));

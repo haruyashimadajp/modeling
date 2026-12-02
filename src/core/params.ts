@@ -27,7 +27,7 @@ export interface AppParams {
   /** Shot mode only: let simulation time run (to check TAA under motion). */
   motion: boolean;
   /** Debug overrides of preset features: ?taa=0, ?bloom=0, ?refl=0. */
-  overrides: { taa?: boolean; bloom?: boolean; refl?: number };
+  overrides: { taa?: boolean; bloom?: boolean; refl?: number; lights?: 'pool' | 'clustered' };
 }
 
 function parseIntSafe(v: string | null, fallback: number): number {
@@ -65,6 +65,7 @@ export function readParams(search: string = window.location.search): AppParams {
       ...(q.has('taa') ? { taa: flag('taa') } : {}),
       ...(q.has('bloom') ? { bloom: flag('bloom') } : {}),
       ...(q.has('refl') ? { refl: Number(q.get('refl')) || 0 } : {}),
+      ...(q.get('lights') === 'pool' || q.get('lights') === 'clustered' ? { lights: q.get('lights') as 'pool' | 'clustered' } : {}),
     },
   };
 }

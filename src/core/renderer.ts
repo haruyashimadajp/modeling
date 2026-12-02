@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import type { AppParams } from './params';
 import type { Preset } from './presets';
+import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
 
 export interface RendererInfo {
   renderer: THREE.WebGPURenderer;
@@ -27,6 +28,8 @@ export async function createRenderer(params: AppParams, preset: Preset, containe
     reversedDepthBuffer: false,
     alpha: false,
   });
+  // Clustered lighting needs compute: WebGPU only (the WebGL2 fallback keeps the light pool).
+  if (preset.lighting === 'clustered' && !params.webgl) renderer.lighting = new ClusteredLighting();
   await renderer.init();
   const backend = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'webgpu' : 'webgl2';
   applyPixelRatio(renderer, preset, params.scale);
