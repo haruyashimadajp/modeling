@@ -22,10 +22,10 @@ export async function createRenderer(params: AppParams, preset: Preset, containe
     powerPreference: 'high-performance',
     // Stats overlay only for now; Phase 8 dynamic resolution will also enable it.
     trackTimestamp: params.debug,
-    // Reversed-Z is OFF: r187's ReflectorNode builds an oblique near-plane projection that assumes standard
-    // depth, so with reversed depth the flood-water reflection renders empty. Revisit when SSR/reflection is
-    // reworked (Phase 2/4) - either patch the oblique clip for reversed Z or move the mirror to a custom pass.
-    reversedDepthBuffer: false,
+    // Reversed-Z (precision for decals/posters at distance). r187's ReflectorNode assumes standard depth in its
+    // oblique near-plane clip; src/world/ReflectorNodeRZ.js is a vendored copy fixed for reversed depth.
+    // WebGL2 fallback: off (needs EXT_clip_control).
+    reversedDepthBuffer: !params.webgl,
     alpha: false,
   });
   // Clustered lighting needs compute: WebGPU only (the WebGL2 fallback keeps the light pool).

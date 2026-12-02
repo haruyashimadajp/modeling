@@ -4,7 +4,8 @@ import * as THREE from 'three/webgpu';
 import type { CityData } from '../gen/types';
 import { createBlockoutMaterial } from '../materials/blockout';
 import { createBackdrop } from './backdrop';
-import { reflector, positionWorld, cameraPosition, normalize, dot, float, pow, mix, vec3 } from 'three/tsl';
+import { positionWorld, cameraPosition, normalize, dot, float, pow, mix, vec3 } from 'three/tsl';
+import { reflector } from './ReflectorNodeRZ.js';
 
 export interface CityScene {
   group: THREE.Group;
