@@ -628,26 +628,31 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     }
     // door-face wall, inner wall, north wall, south wall
     if (doorE) {
-      wall(cr.x1 - wt, cr.z0, cr.x1, cr.z1, 0, coreTop, 'z', openingsDoor, MAT.CONCRETE);
-      wall(cr.x0, cr.z0, cr.x0 + wt, cr.z1, 0, coreTop, 'z', openingsInner, MAT.CONCRETE);
+      wall(cr.x1 - wt, cr.z0, cr.x1, cr.z1, 0, coreTop, 'z', openingsDoor, MAT.PAINTED_WALL);
+      wall(cr.x0, cr.z0, cr.x0 + wt, cr.z1, 0, coreTop, 'z', openingsInner, MAT.PAINTED_WALL);
     } else {
-      wall(cr.x0, cr.z0, cr.x0 + wt, cr.z1, 0, coreTop, 'z', openingsDoor, MAT.CONCRETE);
-      wall(cr.x1 - wt, cr.z0, cr.x1, cr.z1, 0, coreTop, 'z', openingsInner, MAT.CONCRETE);
+      wall(cr.x0, cr.z0, cr.x0 + wt, cr.z1, 0, coreTop, 'z', openingsDoor, MAT.PAINTED_WALL);
+      wall(cr.x1 - wt, cr.z0, cr.x1, cr.z1, 0, coreTop, 'z', openingsInner, MAT.PAINTED_WALL);
     }
-    wall(cr.x0 + wt, cr.z0, cr.x1 - wt, cr.z0 + wt, 0, coreTop, 'x', openingsN, MAT.CONCRETE);
-    wall(cr.x0 + wt, cr.z1 - wt, cr.x1 - wt, cr.z1, 0, coreTop, 'x', [], MAT.CONCRETE);
+    wall(cr.x0 + wt, cr.z0, cr.x1 - wt, cr.z0 + wt, 0, coreTop, 'x', openingsN, MAT.PAINTED_WALL);
+    wall(cr.x0 + wt, cr.z1 - wt, cr.x1 - wt, cr.z1, 0, coreTop, 'x', [], MAT.PAINTED_WALL);
     solid(cr.x0 - 0.1, coreTop, cr.z0 - 0.1, cr.x1 + 0.1, coreTop + 0.25, cr.z1 + 0.1, MAT.SLAB, [], { segU: 9, segV: 9 });
     const inn = fr.inner;
     const r = 1.5 / CORE.risers;
     const t = CORE.tread;
     // Ground floor slab of the core.
-    solid(inn.x0, -0.1, inn.z0, inn.x1, 0, inn.z1, MAT.TILE, ['ny'], { segU: BAY, segV: BAY });
+    // Landings: tiled tops, concrete edges and soffits.
+    const landing = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, skip: string[] = []) => {
+      mb.box(x0, y0, z0, x1, y1, z1, MAT.SLAB, { segU: BAY, segV: BAY, skip, matTop: MAT.TILE });
+      cb.box(x0, y0, z0, x1, y1, z1);
+    };
+    landing(inn.x0, -0.1, inn.z0, inn.x1, 0, inn.z1, ['ny']);
     for (let f = 0; f <= core.topFloor; f++) {
       const y = f * FLOOR_H;
-      if (f > 0) solid(inn.x0, y - 0.2, inn.z0, inn.x1, y, fr.zLand, MAT.TILE, [], { segU: BAY, segV: BAY });
+      if (f > 0) landing(inn.x0, y - 0.2, inn.z0, inn.x1, y, fr.zLand);
       if (f === core.topFloor) break;
       const ym = y + 1.5;
-      solid(inn.x0, ym - 0.2, fr.zMid, inn.x1, ym, inn.z1, MAT.TILE, [], { segU: BAY, segV: BAY });
+      landing(inn.x0, ym - 0.2, fr.zMid, inn.x1, ym, inn.z1);
       // Flights: steps + inclined soffit slab. Collision uses ramps through the tread midpoints.
       const [a0, a1] = fr.lane1;
       const [b0, b1] = fr.lane2;
@@ -988,9 +993,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
         const z1 = Math.min(wall.rect.z1, HALF) - tr.range(2.5, 4) - k * tr.range(3, 4.5);
         const z0 = z1 - tr.range(1.8, 2.6);
         if (z0 < Math.max(wall.rect.z0, a.z0) + 0.5) break;
-        const e = 0.02;
-        mb.box(Math.min(px, px + n * 0.12), 0, z0 - 0.1, Math.max(px, px + n * 0.12), 2.7, z1 + 0.1, MAT.METAL);
-        mb.box(Math.min(px + n * 0.12, px + n * (0.12 + e)), 0.5, z0, Math.max(px + n * 0.12, px + n * (0.12 + e)), 2.45, z1, MAT.EMISSIVE_WARM, { skip: [n > 0 ? 'nx' : 'px'] });
+        // (Phase 2: the facade material renders the lit shopfronts; only their light spill on the ground remains.)
         lights.push({ pos: { x: px + n * 1.0, y: 1.6, z: (z0 + z1) / 2 }, color: [1.0, 0.72, 0.45], intensity: 2.6, distance: 6, priority: 4, kind: 'tungsten' });
       }
     }

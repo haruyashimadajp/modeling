@@ -34,9 +34,11 @@ export const MAT = {
   FACADE_CONCRETE: 19,
   FACADE_PLASTER: 20,
   FACADE_TILE: 21,
+  /** Institutional two-tone paint (stair core walls): darker dado band on each floor. */
+  PAINTED_WALL: 22,
 } as const;
 export type MatId = (typeof MAT)[keyof typeof MAT];
-export const MAT_COUNT = 22;
+export const MAT_COUNT = 23;
 
 export interface Rect {
   x0: number;

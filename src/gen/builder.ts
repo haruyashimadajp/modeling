@@ -100,7 +100,7 @@ export class MeshBuilder {
   }
 
   /** Axis-aligned box. skip: faces to omit, any of 'px','nx','py','ny','pz','nz'. */
-  box(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, mat: number, o: FaceOpts & { skip?: string[] } = {}): void {
+  box(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, mat: number, o: FaceOpts & { skip?: string[]; matTop?: number } = {}): void {
     if (x1 - x0 <= 1e-4 || y1 - y0 <= 1e-4 || z1 - z0 <= 1e-4) return;
     const cx = (x0 + x1) / 2;
     const cy = (y0 + y1) / 2;
@@ -115,7 +115,7 @@ export class MeshBuilder {
     if (!s.includes('nx')) this.face([x0, cy, cz], [0, 0, 1], [0, 1, 0], hz, hy, [-1, 0, 0], mat, wall);
     if (!s.includes('pz')) this.face([cx, cy, z1], [1, 0, 0], [0, 1, 0], hx, hy, [0, 0, 1], mat, wall);
     if (!s.includes('nz')) this.face([cx, cy, z0], [-1, 0, 0], [0, 1, 0], hx, hy, [0, 0, -1], mat, wall);
-    if (!s.includes('py')) this.face([cx, y1, cz], [1, 0, 0], [0, 0, -1], hx, hz, [0, 1, 0], mat, flat);
+    if (!s.includes('py')) this.face([cx, y1, cz], [1, 0, 0], [0, 0, -1], hx, hz, [0, 1, 0], o.matTop ?? mat, flat);
     if (!s.includes('ny')) this.face([cx, y0, cz], [1, 0, 0], [0, 0, 1], hx, hz, [0, -1, 0], mat, flat);
   }
 

@@ -141,14 +141,14 @@ function concrete(uv: N): Surface {
   const mottle = fbm(uv, 3, 5, 1);
   const fine = fbm(uv, 24, 3, 2);
   const w = worley(uv, 40, 3);
-  const pore = smoothstep(0.16, 0.02, w.x).mul(select(w.z.greaterThan(0.55), float(1), float(0)));
+  const pore = smoothstep(0.1, 0.02, w.x).mul(select(w.z.greaterThan(0.7), float(1), float(0)));
   const ridged = float(1).sub(abs(fbm(uv, 4, 4, 4)));
   const crack = smoothstep(0.988, 0.998, ridged).mul(smoothstep(0.1, 0.4, fbm(uv, 2, 2, 5))).mul(0.7);
   // Formwork: panel joints every 1/4 tile vertically, 1/2 horizontally; tie holes on a grid.
   const joint = max(smoothstep(0.004, 0.0015, gridDist(uv.y, 4)), smoothstep(0.004, 0.0015, gridDist(uv.x, 2)));
   const tie = smoothstep(0.012, 0.006, vec2(gridDist(uv.x, 4), gridDist(uv.y.add(0.125), 4)).length());
   const base = float(0.4).add(mottle.mul(0.08)).add(fine.mul(0.035));
-  const dark = pore.mul(0.35).add(crack.mul(0.6)).add(joint.mul(0.35)).add(tie.mul(0.5));
+  const dark = pore.mul(0.18).add(crack.mul(0.5)).add(joint.mul(0.3)).add(tie.mul(0.45));
   return {
     albedo: vec3(base).mul(vec3(1.0, 0.975, 0.94)).mul(float(1).sub(dark)),
     rough: float(0.9).sub(fine.mul(0.05)),

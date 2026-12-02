@@ -24,6 +24,10 @@ const ALBEDO: Record<number, RGB> = {
   [MAT.RUBBLE]: [0.22, 0.21, 0.2],
   [MAT.TARP]: [0.1, 0.25, 0.45],
   [MAT.WATER_BED]: [0.06, 0.07, 0.07],
+  [MAT.FACADE_CONCRETE]: [0.27, 0.26, 0.25],
+  [MAT.FACADE_PLASTER]: [0.34, 0.31, 0.27],
+  [MAT.FACADE_TILE]: [0.2, 0.26, 0.25],
+  [MAT.PAINTED_WALL]: [0.3, 0.36, 0.3],
 };
 const ROUGH: Record<number, number> = {
   [MAT.ASPHALT]: 0.5,

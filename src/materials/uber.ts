@@ -58,6 +58,7 @@ const ROWS: Record<number, Row> = {
   [MAT.FACADE_CONCRETE]: { layer: LAYER.CONCRETE, tile: 2.4, tint: E(0.86, 0.85, 0.83), porosity: 0.85 },
   [MAT.FACADE_PLASTER]: { layer: LAYER.PLASTER, tile: 2.4, tint: E(1, 1, 1), porosity: 0.8 },
   [MAT.FACADE_TILE]: { layer: LAYER.MOSAIC, tile: 1.2, tint: E(1, 1, 1), porosity: 0.25 },
+  [MAT.PAINTED_WALL]: { layer: LAYER.PLASTER, tile: 2.4, tint: E(0.66, 0.72, 0.64), porosity: 0.3 },
 };
 
 export interface UberOptions {
@@ -152,7 +153,10 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   const tarpCol: N = select(qh.lessThan(0.3), vec3(0.05, 0.14, 0.34), select(qh.lessThan(0.55), vec3(0.36, 0.05, 0.04),
     select(qh.lessThan(0.8), vec3(0.08, 0.24, 0.1), vec3(0.45, 0.18, 0.03))));
   base = select(id.equal(int(MAT.TARP)), base.mul(tarpCol).mul(1.6), base);
-  let rough: N = A.a.mul(rowA.z);
+  // Two-tone institutional paint: darker glossier dado on the lower 1.1 m of every floor (stair core).
+  const dado: N = id.equal(int(MAT.PAINTED_WALL)).and(fract(pw.y.div(3)).lessThan(0.37)).and(side.greaterThan(0.5));
+  base = select(dado, base.mul(vec3(0.42, 0.55, 0.45)), base);
+  let rough: N = select(dado, A.a.mul(0.6), A.a.mul(rowA.z));
 
   // ---- weathering (reads AO only through the abstraction) ----
   const grimeAO: N = float(1).sub(ao.ambient).mul(0.55);
