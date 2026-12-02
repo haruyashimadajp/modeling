@@ -7,6 +7,7 @@ import { CHUNK, CHUNK_Y } from './types';
 
 const FAR = 48;
 import { hash3f } from './rng';
+import { dhypot } from './dmath';
 
 export type V3 = [number, number, number];
 
@@ -153,7 +154,7 @@ export class MeshBuilder {
 
 export function frameAlong(p: V3, q: V3, upHint: V3): { c: V3; dir: V3; side: V3; up: V3; len: number } | null {
   const dir: V3 = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
-  const len = Math.hypot(dir[0], dir[1], dir[2]);
+  const len = dhypot(dir[0], dir[1], dir[2]);
   if (len < 1e-5) return null;
   dir[0] /= len;
   dir[1] /= len;
@@ -162,7 +163,7 @@ export function frameAlong(p: V3, q: V3, upHint: V3): { c: V3; dir: V3; side: V3
   if (Math.abs(dir[0] * up[0] + dir[1] * up[1] + dir[2] * up[2]) > 0.98) up = [1, 0, 0];
   // side = up x dir ; up' = dir x side  -> (side, up', dir) right handed: side x up' = dir
   let side: V3 = [up[1] * dir[2] - up[2] * dir[1], up[2] * dir[0] - up[0] * dir[2], up[0] * dir[1] - up[1] * dir[0]];
-  const sl = Math.hypot(side[0], side[1], side[2]);
+  const sl = dhypot(side[0], side[1], side[2]);
   side = [side[0] / sl, side[1] / sl, side[2] / sl];
   const up2: V3 = [dir[1] * side[2] - dir[2] * side[1], dir[2] * side[0] - dir[0] * side[2], dir[0] * side[1] - dir[1] * side[0]];
   return { c: [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, (p[2] + q[2]) / 2], dir, side, up: up2, len };

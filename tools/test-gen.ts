@@ -9,6 +9,9 @@ import { PlayerController } from '../src/player/controller';
 import { LANDMARKS } from '../src/core/params';
 import type { CityData } from '../src/gen/types';
 import { DoubleSide, Ray, Vector3 } from 'three';
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const arg = process.argv.find((a) => a.startsWith('--seeds='));
 const seeds = arg ? arg.slice(8).split(',').map(Number) : [1, 2, 3, 4, 5, 6, 7, 8];
@@ -180,7 +183,33 @@ function reflectedInCourtyard(city: CityData): number {
 
 const MIN_EMISSIVE: Record<string, number> = { entry: 8, market: 6, courtyard: 8, collapse: 3, bridge: 1, stairwell: 1, rooftop: 1 };
 
+/**
+ * Determinism rule (PLAN §10): src/gen may only use these Math members and no `**` operator; everything else
+ * goes through src/gen/dmath.ts. Comments are stripped before scanning.
+ */
+function forbiddenMath(): string[] {
+  const allowed = new Set(['sqrt', 'abs', 'floor', 'ceil', 'round', 'trunc', 'min', 'max', 'sign', 'fround', 'imul', 'PI']);
+  const out: string[] = [];
+  const dir = join(dirname(fileURLToPath(import.meta.url)), '../src/gen');
+  for (const f of readdirSync(dir)) {
+    if (!f.endsWith('.ts') || f === 'dmath.ts') continue;
+    const src = readFileSync(join(dir, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    src.split('\n').forEach((line, i) => {
+      for (const m of line.matchAll(/\bMath\.([A-Za-z0-9_]+)/g)) if (!allowed.has(m[1])) out.push(`${f}:${i + 1} Math.${m[1]}`);
+      if (/\*\*/.test(line)) out.push(`${f}:${i + 1} ** operator`);
+    });
+  }
+  return out;
+}
+
 let fail = 0;
+{
+  const bad = forbiddenMath();
+  if (bad.length) {
+    console.log(`FAIL forbidden Math in src/gen (use dmath):\n  ${bad.join('\n  ')}`);
+    fail++;
+  } else console.log('forbidden-Math check: clean');
+}
 // One AO-on run: generation time budget (PLAN §5.1 target is < 15 s on an M1; this container is slower).
 {
   const t0 = Date.now();

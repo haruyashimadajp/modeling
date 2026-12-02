@@ -3,7 +3,7 @@
 // generator (Phase 3), sign blanks with SDF neon (Phase 4), and enrich the collapse (Phase 6).
 
 import { Rng, hash3f } from './rng';
-import { dsin, dcos } from './dmath';
+import { dsin, dcos, dhypot } from './dmath';
 import type { MeshBuilder, ColliderBuilder, V3 } from './builder';
 import type { Circulation, HeroLight, Layout, Light, Rect, Tower, Walkway } from './types';
 import { BAY, FLOOR_H, HALF, MAT, rectW, rectD } from './types';
@@ -350,7 +350,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
       const vz = b.z - a.z;
       const l2 = vx * vx + vz * vz;
       const tt = l2 > 0 ? Math.max(0, Math.min(1, ((x - a.x) * vx + (z - a.z) * vz) / l2)) : 0;
-      if (Math.hypot(a.x + vx * tt - x, a.z + vz * tt - z) < d) return true;
+      if (dhypot(a.x + vx * tt - x, a.z + vz * tt - z) < d) return true;
     }
     return false;
   }
@@ -374,7 +374,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     const fx = sgn > 0 ? r.x0 + 0.5 : r.x1 - 0.5;
     let dx = fx - vp.x;
     let dz = r.z0 - 8 - vp.z;
-    const dl = Math.hypot(dx, dz);
+    const dl = dhypot(dx, dz);
     dx /= dl;
     dz /= dl;
     const at = (dist: number, lat: number): [number, number] => [vp.x + dx * dist - dz * lat, vp.z + dz * dist + dx * lat];
@@ -540,7 +540,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
       // Elongated along the face, leaning against it.
       const dx = (x - faceX) * out * -1; // positive inside the tower
       const dz = (z - ccz) / 1.6;
-      const rr = Math.hypot(Math.max(0, -dx) * 1.0 + Math.max(0, dx) * 0.6, dz);
+      const rr = dhypot(Math.max(0, -dx) * 1.0 + Math.max(0, dx) * 0.6, dz);
       const n = (hash3f(Math.round(x / cell), Math.round(z / cell), 77) - 0.5) * 0.5;
       const k = Math.max(0, 1 - rr / Rr);
       return H * k * Math.sqrt(k) + n * Math.min(1, H * (1 - rr / Rr)); // k^1.5 via exact sqrt (no pow)
@@ -567,7 +567,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
         const ux = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
         const uz = [p3[0] - p0[0], p3[1] - p0[1], p3[2] - p0[2]];
         const n: V3 = [ux[1] * uz[2] - ux[2] * uz[1], ux[2] * uz[0] - ux[0] * uz[2], ux[0] * uz[1] - ux[1] * uz[0]];
-        const nl = Math.hypot(n[0], n[1], n[2]) || 1;
+        const nl = dhypot(n[0], n[1], n[2]) || 1;
         mb.rawQuad(p0, p1, p2, p3, [n[0] / nl, n[1] / nl, n[2] / nl], MAT.RUBBLE);
         cb.quad(p0, p1, p2, p3);
       }
@@ -716,7 +716,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
       else if (side === 'W') { p = [r.x0 + 0.03, y, r.z0]; q = [r.x0 + 0.03, y, r.z1]; }
       else if (side === 'N') { p = [r.x0, y, r.z0 + 0.03]; q = [r.x1, y, r.z0 + 0.03]; }
       else { p = [r.x0, y, r.z1 - 0.03]; q = [r.x1, y, r.z1 - 0.03]; }
-      const len = Math.hypot(q[0] - p[0], q[2] - p[2]);
+      const len = dhypot(q[0] - p[0], q[2] - p[2]);
       const n = Math.max(1, Math.round(len / 1.2));
       for (let i = 0; i <= n; i++) {
         const f = i / n;
@@ -790,7 +790,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
         const pD: V3 = [xo, hi + 0.02, z1];
         const ny = 1;
         const nx = lane.dir * (hi - lo) / (d + 1.0);
-        const nl = Math.hypot(nx, ny);
+        const nl = dhypot(nx, ny);
         const up: V3 = [nx / nl, ny / nl, 0];
         if (lane.dir > 0) {
           mb.rawQuad(pA, pD, pC, pB, up, MAT.TARP);
@@ -830,7 +830,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
         const [xb, yb] = segs[i + 1];
         const nx = -(yb - ya);
         const ny = xb - xa;
-        const nl = Math.hypot(nx, ny);
+        const nl = dhypot(nx, ny);
         const n: V3 = [nx / nl, ny / nl, 0];
         mb.rawQuad([xa, ya, z + d], [xb, yb, z + d], [xb, yb, z], [xa, ya, z], n, MAT.TARP);
         mb.rawQuad([xa, ya, z], [xb, yb, z], [xb, yb, z + d], [xa, ya, z + d], [-n[0], -n[1], 0], MAT.TARP);
@@ -1084,7 +1084,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
       mb.box(W ? sx - 0.232 : sx + 0.22, top + 0.06, z - 0.24, W ? sx - 0.22 : sx + 0.232, top + 0.34, z + 0.24, MAT.EMISSIVE_WARM, { skip: [W ? 'px' : 'nx'] });
       const lp = { x: sx - out * 0.3, y: top + 0.2, z };
       const tY = Math.min(hTop - 2, 6 + i * 4 + tr.range(0, 3));
-      const dist = Math.hypot(faceX - lp.x, tY - lp.y);
+      const dist = dhypot(faceX - lp.x, tY - lp.y);
       heroLights.push({
         name: `collapse-${i}`,
         pos: lp,

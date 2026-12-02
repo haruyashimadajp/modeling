@@ -1,7 +1,10 @@
 // Deterministic math for the generator. Math.sin/cos/atan2/pow/tan are not correctly rounded and differ in the
 // last ulp between engines (measured: Node's vs Chromium's V8 on 3-19% of calls; JavaScriptCore can differ again).
 // These use only + - * / and Math.sqrt / Math.round (IEEE-exact), so every engine gets bit-identical results.
-// Accuracy ~1e-12 on the ranges used here, far beyond what geometry needs. Use these in src/gen, never Math.*.
+// Accuracy ~1e-12 on the ranges used here, far beyond what geometry needs.
+//
+// Rule (PLAN §10): src/gen may only call Math.{sqrt, abs, floor, ceil, round, trunc, min, max, sign, fround, imul}
+// and Math.PI, and may not use the ** operator. Everything else goes through this module. test:gen enforces it.
 
 const HALF_PI = 1.5707963267948966;
 const QUARTER_PI = 0.7853981633974483;
@@ -53,4 +56,11 @@ export function datan2(y: number, x: number): number {
   let a = ay <= ax ? atan01(ay / ax) : HALF_PI - atan01(ax / ay);
   if (x < 0) a = Math.PI - a;
   return y < 0 ? -a : a;
+}
+
+/** sqrt of the sum of squares. Math.hypot is implementation-approximated by the spec (JavaScriptCore differs). */
+export function dhypot(...v: number[]): number {
+  let s = 0;
+  for (let i = 0; i < v.length; i++) s += v[i] * v[i];
+  return Math.sqrt(s);
 }

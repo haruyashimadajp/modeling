@@ -4,6 +4,7 @@
 import { Ray, Vector3, DoubleSide } from 'three';
 import type { MeshBVH } from 'three-mesh-bvh';
 import type { Vec3 } from './types';
+import { dhypot } from './dmath';
 
 export interface RouteIssue {
   segment: number;
@@ -28,7 +29,7 @@ export function checkRoute(route: Vec3[], bvh: MeshBVH): RouteIssue[] {
   for (let i = 0; i + 1 < route.length; i++) {
     const a = route[i];
     const b = route[i + 1];
-    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    const len = dhypot(b.x - a.x, b.z - a.z);
     const n = Math.max(1, Math.ceil(len / 0.25));
     for (let k = 1; k <= n; k++) {
       const t = k / n;
@@ -49,7 +50,7 @@ export function checkRoute(route: Vec3[], bvh: MeshBVH): RouteIssue[] {
       const pz = a.z + (b.z - a.z) * ((k - 1) / n);
       const dx = x - px;
       const dz = z - pz;
-      const dl = Math.hypot(dx, dz);
+      const dl = dhypot(dx, dz);
       if (dl > 1e-4) {
         // Capsule width: rays along the centreline and both shoulders (radius 0.25 of the 0.3 m capsule).
         const ux = dx / dl;

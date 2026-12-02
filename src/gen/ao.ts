@@ -7,7 +7,7 @@ import { BufferAttribute, BufferGeometry, Ray, Vector3, DoubleSide } from 'three
 import { MeshBVH } from 'three-mesh-bvh';
 import type { ChunkData } from './types';
 import { hash3f } from './rng';
-import { dsin, dcos } from './dmath';
+import { dsin, dcos, dhypot } from './dmath';
 
 const DIRS = 12;
 const MAX_D = 6;
@@ -50,7 +50,7 @@ export function bakeAO(chunks: ChunkData[], bvh: MeshBVH, onProgress?: (f: numbe
         const tx = Math.abs(ny) < 0.9 ? -nz : 0;
         const ty = Math.abs(ny) < 0.9 ? 0 : nz;
         const tz = Math.abs(ny) < 0.9 ? nx : -ny;
-        const tl = Math.hypot(tx, ty, tz) || 1;
+        const tl = dhypot(tx, ty, tz) || 1;
         const t1 = [tx / tl, ty / tl, tz / tl];
         const t2 = [ny * t1[2] - nz * t1[1], nz * t1[0] - nx * t1[2], nx * t1[1] - ny * t1[0]];
         const rot = hash3f(Math.round(px * 13), Math.round(py * 13), Math.round(pz * 13)) * Math.PI * 2;
