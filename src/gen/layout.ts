@@ -144,6 +144,11 @@ export function generateLayout(seed: number): Layout {
     0.85,
   );
   const bridgeGap: Rect = { x0: Math.max(S.rect.x0, R.rect.x0), z0: R.rect.z1, x1: Math.min(S.rect.x1, R.rect.x1), z1: S.rect.z0 };
+  // Courtyard wall: a lived-in tower closes the courtyard's far (north) side, so the hero reflection always has
+  // a lit facade across the water. A 1.2 m slot is left at the corner next to the collapsed tower.
+  const nx0 = R.rect.x1 + s(rng.range(1.2, 2.4));
+  const nx1 = cx1 - 1.2;
+  if (nx1 - nx0 >= 4.8) add('filler', { x0: nx0, z0: -HALF, x1: nx1, z1: cz0 }, rng.int(10, 20), rng.range(0, 0.15));
 
   // --- filler packing -------------------------------------------------------------------------
   const grid = new Grid();
@@ -155,9 +160,10 @@ export function generateLayout(seed: number): Layout {
   grid.block(S.rect, 1.2);
   grid.block(R.rect, gapOf());
   grid.block(C.rect, gapOf());
+  for (const t of towers) if (t.role === 'filler') grid.block(t.rect, 1.2);
+  let fillers = towers.filter((t) => t.role === 'filler').length;
 
   const MAX_SIDE = 15.6;
-  let fillers = 0;
   for (let guard = 0; guard < 40 && fillers < 6; guard++) {
     const c = grid.largest(8); // >= 4.8 m
     if (!c) break;

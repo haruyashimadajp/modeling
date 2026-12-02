@@ -71,6 +71,7 @@ export function generateMassing(layout: Layout): void {
     const t = f.tower;
     if (t.role === 'collapse' || t.role === 'rooftop' || t.floors < 4) continue;
     if (t === S) continue; // stair tower keeps its door/catwalk face clear
+    if (f.kind === 'courtyard' || f.kind === 'gap') continue; // these walls carry the reflected / canyon sign stacks
     const maxDepth = Math.min(1.5, Math.max(0, f.openWidth * 0.22));
     if (maxDepth < 0.6) continue;
     let a = f.a0 + rng.range(0, 1.2);

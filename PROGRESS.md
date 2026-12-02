@@ -197,7 +197,19 @@ Reviewer B (engineering): 0 critical, 1 major, 6 minor. Fixed:
 - [min] Entry lamp missing on some seeds / clipping a sign -> lamp on the street face of the mouth tower (street
   faces carry no signs), fallback pole lamp; test:gen asserts it exists.
 - [min] `invisible()` restores state in finally; PROGRESS deviations/acceptance/known issues updated.
-Reviewer A (art) round 3: see below.
+Reviewer A (art): 0 critical, 2 major, 5 minor. Confirmed fixed across seeds 1/2/6: stairwell green, collapse
+lighting (no hard disc), entry ground light, bridge midground. Fixed after round 3 (verified by re-running
+test:gen on seeds 1-20 and re-shooting seeds 2 and 6; no further review round was allowed):
+- [maj] Courtyard reflection only worked when the layout happened to close the courtyard's north side (4/12
+  seeds), and the test counted occluded sources -> layout now always places a lived-in tower closing the
+  courtyard's north side (1.2 m slot left at the collapse corner); courtyard and gap faces get no cantilevers and
+  all their signs are lit; the camera aims across the water at that wall; the test raycasts eye -> water point
+  -> source against the colliders (occlusion-checked count 6-12 on seeds 1-20).
+- [maj] Market dark on some seeds -> the round-3 light-pool fix (frustum + range-aware score) plus lanterns at
+  priority 3 / 5 m range; seed 6 market now reads (lit stalls, tarps).
+- [min] Bridge yawed ~5 degrees further toward the gap; collapse pitched up 0.05 to show more of the ragged top.
+Open (minor, later phases): rooftop foreground sparse on some seeds (Phase 3/6 dressing), stairwell frame very
+similar across seeds (Phase 3), stairwell khaki cast (Phase 2), bookcase-regular collapse floors (Phase 6).
 
 ### Acceptance (Phase 1)
 

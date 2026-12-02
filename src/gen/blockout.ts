@@ -804,7 +804,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
         const lx = front - lane.dir * 0.2;
         mb.beam([lx, lo - 0.05, lz], [lx, lo - 0.35, lz], 0.01, 0.01, MAT.METAL);
         mb.box(lx - 0.14, lo - 0.65, lz - 0.14, lx + 0.14, lo - 0.35, lz + 0.14, MAT.EMISSIVE_WARM);
-        lights.push({ pos: { x: lx, y: lo - 0.6, z: lz }, color: [1.0, 0.62, 0.3], intensity: 1.4, distance: 3.8, priority: 2, kind: 'lantern' });
+        lights.push({ pos: { x: lx, y: lo - 0.6, z: lz }, color: [1.0, 0.62, 0.3], intensity: 1.8, distance: 5, priority: 3, kind: 'lantern' });
         // crates
         if (tr.chance(0.6) && clear(xi + lane.dir * 0.35, z1 - 0.45)) {
           const cx = xi + lane.dir * 0.35;
@@ -925,7 +925,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
             (isStairDoorFace && (a < core.rect.z1 + 0.4 || (y < cw.y + 2.6 && y1 > cw.y - 0.6)));
           // Courtyard faces below 10 m and the stair tower's gap face are always lit: the courtyard reflection
           // and the bridge view are composed around them.
-          const mustLight = (f.kind === 'courtyard' && y < 10) || (f.kind === 'gap' && t === S);
+          const mustLight = f.kind === 'courtyard' || (f.kind === 'gap' && t === S);
           if (!blocked) sign(f, a, y, blade, h, wdt, mustLight || tr.chance(0.88 * alive));
           y = f.kind === 'gap' ? y + gapStep : y1 + tr.range(0.7, 2.6);
         }

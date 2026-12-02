@@ -8,6 +8,7 @@ import { CollisionWorld } from '../src/player/collision';
 import { PlayerController } from '../src/player/controller';
 import { LANDMARKS } from '../src/core/params';
 import type { CityData } from '../src/gen/types';
+import { DoubleSide, Ray, Vector3 } from 'three';
 
 const arg = process.argv.find((a) => a.startsWith('--seeds='));
 const seeds = arg ? arg.slice(8).split(',').map(Number) : [1, 2, 3, 4, 5, 6, 7, 8];
@@ -134,8 +135,20 @@ function emissivesInView(city: CityData): Record<string, number> {
   return out;
 }
 
-/** Lit sources whose mirror image in the courtyard flood lands inside the pool and inside the courtyard frame. */
+/**
+ * Lit sources whose mirror image in the courtyard flood lands inside the pool and inside the courtyard frame,
+ * with clear lines of sight eye -> water point and water point -> source (collider raycasts).
+ */
 function reflectedInCourtyard(city: CityData): number {
+  const bvh = new CollisionWorld(city.collider).bvh;
+  const ray = new Ray();
+  const clear = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, slack: number) => {
+    const d = new Vector3(bx - ax, by - ay, bz - az);
+    const len = d.length();
+    ray.set(new Vector3(ax, ay, az), d.normalize());
+    const hit = bvh.raycastFirst(ray, DoubleSide, 0, len);
+    return !hit || hit.distance > len - slack;
+  };
   const v = city.viewpoints.find((x) => x.name === 'courtyard')!;
   const pool = city.layout.courtyard.pool;
   const wy = city.layout.courtyard.waterY;
@@ -156,7 +169,11 @@ function reflectedInCourtyard(city: CityData): number {
     const t = (v.pos.y - wy) / (v.pos.y - my);
     const hx = v.pos.x + dx * t;
     const hz = v.pos.z + dz * t;
-    if (hx > pool.x0 && hx < pool.x1 && hz > pool.z0 && hz < pool.z1) n++;
+    if (!(hx > pool.x0 && hx < pool.x1 && hz > pool.z0 && hz < pool.z1)) continue;
+    // eye -> water point, then water point -> source (the light sits ~0.1-0.6 m in front of its sign).
+    if (!clear(v.pos.x, v.pos.y, v.pos.z, hx, wy + 0.01, hz, 0.05)) continue;
+    if (!clear(hx, wy + 0.01, hz, l.pos.x, l.pos.y, l.pos.z, 0.7)) continue;
+    n++;
   }
   return n;
 }

@@ -60,8 +60,10 @@ export function generateViewpoints(layout: Layout, circ: Circulation): Viewpoint
   {
     const ledgeZ = (pool.z1 + court.rect.z1) / 2;
     const px = pool.x0 + (pool.x1 - pool.x0) * (sgn > 0 ? 0.68 : 0.32);
-    const tx = fr.doorX + sgn * 1.0;
-    const tz = S.rect.z0 + 1.5;
+    // Aim across the water at the courtyard's north wall (layout guarantees a lit tower there), with the stair
+    // tower's door face on the near side of the frame.
+    const tx = (pool.x0 + pool.x1) / 2 - sgn * 1.5;
+    const tz = court.rect.z0;
     vps.push({
       name: 'courtyard',
       pos: { x: px, y: EYE, z: ledgeZ },
@@ -77,7 +79,7 @@ export function generateViewpoints(layout: Layout, circ: Circulation): Viewpoint
     const p = mark('collapse');
     const faceX = circ.core.doorFace === 'E' ? C.rect.x0 : C.rect.x1;
     const tz = (C.rect.z0 + C.rect.z1) / 2;
-    vps.push({ name: 'collapse', pos: { x: p.x, y: p.y + EYE, z: p.z }, stand: { ...p }, yaw: yawTo(faceX - p.x, tz - p.z), pitch: 0.12, fov: 72 });
+    vps.push({ name: 'collapse', pos: { x: p.x, y: p.y + EYE, z: p.z }, stand: { ...p }, yaw: yawTo(faceX - p.x, tz - p.z), pitch: 0.17, fov: 74 });
   }
   // rooftop: from the bridge landing, diagonally across the dead roof (antennas, collapsed tank) to the
   // outer corner and the distant city beyond.
@@ -109,7 +111,7 @@ export function generateViewpoints(layout: Layout, circ: Circulation): Viewpoint
       name: 'bridge',
       pos: { x: ex, y: p.y + EYE, z: gz },
       stand: { x: (bw.rect.x0 + bw.rect.x1) / 2, y: p.y, z: gz },
-      yaw: yawTo(-sgn, 0.26),
+      yaw: yawTo(-sgn, 0.17),
       pitch: -0.62,
       fov: 78,
     });
