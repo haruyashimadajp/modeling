@@ -133,7 +133,12 @@ export function createPostPipeline(
     },
     resize: updateBloomScale,
     compile: async () => {
-      if (currentPass) await currentPass.compileAsync(renderer);
+      if (!currentPass) return;
+      // PassNode.setup() normally sets these on the first render; the warm-up compile runs before that, and a
+      // Depth24Plus target would break TRAA's Depth32Float history copy under reversed-Z.
+      currentPass.renderTarget.texture.type = renderer.getOutputBufferType();
+      if (renderer.reversedDepthBuffer && currentPass.renderTarget.depthTexture) currentPass.renderTarget.depthTexture.type = THREE.FloatType;
+      await currentPass.compileAsync(renderer);
     },
     dispose: () => {
       disposeOwned();
