@@ -395,6 +395,10 @@ class ReflectorBaseNode extends Node {
 
 			virtualCamera = camera.clone();
 
+			// REVERSED-Z: Camera.copy() doesn't copy _reversedDepth; without it the renderer recomputes the
+			// projection on the first reflection render and drops the oblique clip (review finding).
+			virtualCamera._reversedDepth = camera.reversedDepth;
+
 			this.virtualCameras.set( camera, virtualCamera );
 
 		}

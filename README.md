@@ -26,6 +26,9 @@ Open the URL Vite prints (default `http://localhost:5173/`).
 - `scale=0.5` — override the internal resolution scale.
 - `tm=neutral|neutral-stock|agx|aces` — tone mapping operator (default: soft-toe Neutral).
 - `taa=0`, `bloom=0`, `refl=0` — switch individual features off (debugging / A-B comparisons).
+- `lights=clustered|pool` — clustered lighting with every light live (default, WebGPU) or the old fixed pool of
+  forward lights (WebGL2 always uses the pool).
+- `scene=textures` — inspect the baked material texture arrays.
 - `shot=1&time=12.5&frames=24` — screenshot mode: frozen simulation time, UI hidden, sets `window.__shot.ready`
   after `frames` frames (used by `tools/shoot.mjs`).
 

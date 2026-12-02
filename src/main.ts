@@ -208,7 +208,8 @@ async function main(): Promise<void> {
   };
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 2000);
+  // far 1200: backdrop reaches ~520 m, sky dome radius 950 (tighter far = better cluster depth slices).
+  const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 1200);
   let content: Content;
   // eslint-disable-next-line prefer-const
   let post: PostPipeline;
@@ -260,9 +261,9 @@ async function main(): Promise<void> {
     );
   watchDpr();
 
-  // Explicit pipeline compile (measured; it would otherwise happen inside the first frames).
+  // Explicit pipeline compile of the real scene pass (MRT targets), measured.
   const tCompile = performance.now();
-  await renderer.compileAsync(scene, camera);
+  await post.compile();
   const compileMs = Math.round(performance.now() - tCompile);
   finishLoading();
   const timing = { t0: 0, first: 0, mid: 0, avg: 0 };

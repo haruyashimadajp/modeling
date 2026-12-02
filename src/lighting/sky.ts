@@ -24,7 +24,7 @@ export function createSky(): THREE.Mesh {
   c = mix(c, vec3(0.01, 0.008, 0.01), smoothstep(0.0, -0.1, h));
   mat.colorNode = c.mul(float(1));
   mat.fog = false;
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(1500, 32, 16), mat);
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(950, 32, 16), mat);
   sky.name = 'sky';
   sky.frustumCulled = false;
   sky.renderOrder = -1;
@@ -39,7 +39,7 @@ export function createSkyEnvironment(renderer: THREE.WebGPURenderer): THREE.Text
   const s = new THREE.Scene();
   s.add(createSky());
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const rt = pmrem.fromScene(s, 0, 0.1, 2000);
+  const rt = pmrem.fromScene(s, 0, 0.1, 1200);
   pmrem.dispose();
   return rt.texture;
 }

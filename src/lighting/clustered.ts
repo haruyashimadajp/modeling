@@ -24,7 +24,11 @@ export class ClusteredCityLights {
   /** Lights whose range sphere intersects the camera frustum (for reporting). */
   countInView(camera: THREE.PerspectiveCamera): number {
     camera.updateMatrixWorld();
-    const f = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const f = new THREE.Frustum().setFromProjectionMatrix(
+      new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+      camera.coordinateSystem,
+      camera.reversedDepth,
+    );
     const s = new THREE.Sphere();
     let n = 0;
     for (const l of this.lights) {

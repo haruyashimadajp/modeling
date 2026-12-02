@@ -39,6 +39,8 @@ export interface PostPipeline {
   setExposure(v: number): void;
   /** Call after renderer.setSize / setPixelRatio. */
   resize(): void;
+  /** Compile the scene pass's pipelines (with its MRT targets) ahead of the first frame. */
+  compile(): Promise<void>;
   dispose(): void;
 }
 
@@ -105,6 +107,8 @@ export function createPostPipeline(
   let bloomNode: any = null;
   // Nodes owning render targets from the current build; disposed before every rebuild.
   let owned: { dispose(): void }[] = [];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let currentPass: any = null;
   const disposeOwned = () => {
     for (const n of owned) n.dispose();
     owned = [];
@@ -128,6 +132,9 @@ export function createPostPipeline(
       exposure.value = v;
     },
     resize: updateBloomScale,
+    compile: async () => {
+      if (currentPass) await currentPass.compileAsync(renderer);
+    },
     dispose: () => {
       disposeOwned();
       pipeline.dispose();
@@ -138,6 +145,7 @@ export function createPostPipeline(
     const o = state.options;
     disposeOwned();
     const scenePass = pass(scene, camera);
+    currentPass = scenePass;
     owned.push(scenePass);
     // MRT: colour, velocity (TRAA), and for SSR a view normal + (reflectivity, roughness) pair. Materials that
     // want SSR (the uber material) override `refl` through their own mrtNode; everything else reflects nothing.

@@ -9,7 +9,7 @@ import { PlayerController } from '../src/player/controller';
 import { LANDMARKS } from '../src/core/params';
 import type { CityData } from '../src/gen/types';
 import { DoubleSide, Ray, Vector3 } from 'three';
-import { readdirSync, readFileSync } from 'node:fs';
+import { checkMath } from './check-math';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -183,23 +183,9 @@ function reflectedInCourtyard(city: CityData): number {
 
 const MIN_EMISSIVE: Record<string, number> = { entry: 8, market: 6, courtyard: 8, collapse: 3, bridge: 1, stairwell: 1, rooftop: 1 };
 
-/**
- * Determinism rule (PLAN §10): src/gen may only use these Math members and no `**` operator; everything else
- * goes through src/gen/dmath.ts. Comments are stripped before scanning.
- */
+/** Determinism rule (PLAN §10), AST-based check of src/gen (recursive, incl. dmath.ts with a tighter list). */
 function forbiddenMath(): string[] {
-  const allowed = new Set(['sqrt', 'abs', 'floor', 'ceil', 'round', 'trunc', 'min', 'max', 'sign', 'fround', 'imul', 'PI']);
-  const out: string[] = [];
-  const dir = join(dirname(fileURLToPath(import.meta.url)), '../src/gen');
-  for (const f of readdirSync(dir)) {
-    if (!f.endsWith('.ts') || f === 'dmath.ts') continue;
-    const src = readFileSync(join(dir, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-    src.split('\n').forEach((line, i) => {
-      for (const m of line.matchAll(/\bMath\.([A-Za-z0-9_]+)/g)) if (!allowed.has(m[1])) out.push(`${f}:${i + 1} Math.${m[1]}`);
-      if (/\*\*/.test(line)) out.push(`${f}:${i + 1} ** operator`);
-    });
-  }
-  return out;
+  return checkMath(join(dirname(fileURLToPath(import.meta.url)), '../src/gen'));
 }
 
 let fail = 0;

@@ -29,7 +29,9 @@ export async function createRenderer(params: AppParams, preset: Preset, containe
     alpha: false,
   });
   // Clustered lighting needs compute: WebGPU only (the WebGL2 fallback keeps the light pool).
-  if (preset.lighting === 'clustered' && !params.webgl) renderer.lighting = new ClusteredLighting();
+  // Sized to the scene: ~145 generated lights now (headroom to 256); measured peaks of 42-50 lights per cluster
+  // at the entry/market/courtyard views, so 128 per cluster leaves room for Phase 4's signage lights.
+  if (preset.lighting === 'clustered' && !params.webgl) renderer.lighting = new ClusteredLighting(256, 32, 24, 128);
   await renderer.init();
   const backend = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'webgpu' : 'webgl2';
   applyPixelRatio(renderer, preset, params.scale);

@@ -244,7 +244,11 @@ Result: **works; now the default.** Every generated light is a live PointLight (
 ClusteredLighting (Forward+, per-cluster light lists built in compute). The courtyard reflector's nested render
 works (ClusteredLighting keeps a separate cluster grid per nesting level). The shadow-casting floodlight stays on
 the default per-material path (ClusteredLightsNode skips `castShadow` lights). The pool remains as `?lights=pool`
-and is used automatically on the WebGL2 fallback (no compute). No artefacts in side-by-side shots.
+and is used on the WebGL2 fallback by choice (ClusteredLightsNode has a WebGL2 transform-feedback path, but the
+fallback is only for Low verification). No artefacts in side-by-side shots. ClusteredLighting is sized
+(256 lights, 32 px tiles, 24 slices, 128 lights per cluster) from the measured peak of ~50 lights per cluster.
+If the pool fallback ever needs more lights, r187's `lighting/DynamicLighting.js` (uniform-array loop instead
+of unrolled lights) is the drop-in to try.
 
 Measured headless (Chromium, software WebGPU/SwiftShader, 1280x720, seed 1, 12-frame shots). These are software
 rendering numbers for relative comparison only, not Mac performance:
@@ -263,7 +267,8 @@ clip z = 0). `src/world/ReflectorNodeRZ.js` is a vendored copy of r187's Reflect
 reversed depth: near plane at clip z = w, so the z row becomes row4 − s·C, with s chosen so the far plane passes
 through the far frustum corner opposite the clip plane. Fixed on the first attempt; courtyard and collapse shots
 are identical to standard depth (reflection intact, floodlight shadow intact). The fallback rule "no thin offset
-geometry for decals" is therefore not adopted.
+geometry for decals" is therefore not adopted. Note: the reflection pass uses an oblique projection, so its far
+depths don't get reversed-Z's precision benefit; acceptable for the flood water.
 
 ### Task 4
 PLAN.md updated with the owner's decisions (§5.1, §5.4, §5.5, §8, §10) and a Changelog; this file and
