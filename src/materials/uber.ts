@@ -37,7 +37,7 @@ const E = (r: number, g: number, b: number): [number, number, number] => [r, g, 
 const ROWS: Record<number, Row> = {
   [MAT.CONCRETE]: { layer: LAYER.CONCRETE, tile: 2.4, tint: E(1, 1, 1), porosity: 0.85 },
   [MAT.CONCRETE_DARK]: { layer: LAYER.CONCRETE, tile: 2.4, tint: E(0.6, 0.6, 0.62), porosity: 0.85 },
-  [MAT.SLAB]: { layer: LAYER.CONCRETE, tile: 1.8, tint: E(0.82, 0.81, 0.79), porosity: 0.85 },
+  [MAT.SLAB]: { layer: LAYER.CONCRETE, tile: 1.8, tint: E(0.6, 0.59, 0.58), porosity: 0.85 },
   [MAT.ASPHALT]: { layer: LAYER.ASPHALT, tile: 2.0, tint: E(1, 1, 1), porosity: 0.7 },
   [MAT.PAVING]: { layer: LAYER.PAVING, tile: 2.4, tint: E(1, 0.98, 0.96), porosity: 0.75 },
   [MAT.TILE]: { layer: LAYER.MOSAIC, tile: 1.2, tint: E(1, 1, 1), porosity: 0.25 },

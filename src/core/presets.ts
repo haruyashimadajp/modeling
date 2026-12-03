@@ -64,7 +64,7 @@ const low: Preset = {
   volumetricFog: false,
   backdropDensity: 0.5,
   exposure: 1.25,
-  planarReflection: 0.5,
+  planarReflection: 0.75,
   materialRes: 512,
   ssr: true,
   ssrScale: 0.5,

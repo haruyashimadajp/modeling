@@ -274,6 +274,39 @@ depths don't get reversed-Z's precision benefit; acceptable for the flood water.
 PLAN.md updated with the owner's decisions (§5.1, §5.4, §5.5, §8, §10) and a Changelog; this file and
 `docs/HANDOFF-phase-0-1.md` updated to match.
 
+### Review round 1 (Phase 1.5)
+Protocol per PLAN §8 (seed 1 all views at 64 frames, seeds 2/3 entry/courtyard/collapse at 24, one High shot),
+rendered from a clean export of ed83b44.
+
+Engineer (B): 0 critical, 1 major, minors.
+- [B maj] The forbidden-Math check was a regex over stripped text and could be bypassed (`const M = Math; M.cos`,
+  `Math['cos']`, files in subfolders) -> `tools/check-math.ts` parses every src/gen file (esbuild strips types,
+  acorn + acorn-walk), recurses into subfolders, rejects aliasing and computed access, and holds dmath.ts to a
+  tighter list {sqrt, abs, round, PI}.
+- [B min] Reflector virtual camera did not carry `reversedDepth` -> set from the main camera each frame.
+- [B min] ClusteredLighting constructed with defaults -> sized to the scene. Camera far 1000 clipped the sky
+  sphere at some angles -> far 1200, sky radius 950. Light frustum count ignored the coordinate system -> fixed.
+- [B min] First-frame compile stall -> scene pass warm-up `compileAsync` (with the reversed-Z depth type set first).
+
+Art (A): 0 critical, 3 major, 4 minor. Verified reversed-Z causes no regression (courtyard vs Phase 1 shot mean
+|Δ| 0.6/255) and the oblique-clip math.
+- [A maj] Every light live but the image barely changed (mean |Δ| < 1/255 outside the courtyard back wall); neon
+  doesn't paint its walls -> per-kind light pass: flat signs emit a point every ~1.6 m along the sign, 0.6 m off the
+  wall, ~4x brighter; blade signs emit one point 0.5 m off each face, 2.2x brighter; range 7 m. Lights on seed 1:
+  145 -> 214 (ClusteredLighting resized to 512).
+- [A maj] Lights leak through walls onto the hero water, and the water double-counts highlights (mirror + GGX) ->
+  flood water is now unlit (mirror + fresnel only); stair tubes range 4.6 -> 3.0 m; bridge-gap work lamp range
+  16 -> 9 m (it was the glint's source); squatter lamps range 8 -> 5 m. Per-zone light gating through the AO
+  volume stays open (known issue).
+- [A maj] Collapse floodlight washed the cross-section flat and hid the squatter lamps -> cone 0.62 -> 0.42 rad,
+  intensity 9 -> 4 (x dist²), slab albedo 0.82 -> 0.60, squatter lamps 2 -> 6.
+- [A min] Low loses small emitters in the hero reflection -> Low planarReflection 0.5 -> 0.75.
+- [A min] Clean exports shared the live tree's Vite cache (504 "Outdated Optimize Dep" under concurrent renders)
+  -> `VITE_CACHE_DIR` env sets Vite's cacheDir; review exports use their own.
+- [A min, deferred] Entry palette lacks blue-black on seeds 2/3 (s3 blank tan wall) -> Phase 2 material/fill pass
+  and Phase 3 kitbash. s3 collapse framing and the bright collapse slab in the courtyard view -> slab darkening
+  above addresses the slab; framing left for Phase 3 landmark pass.
+
 ## Decisions
 
 - Headless path is real WebGPU (SwiftShader Vulkan) rather than the WebGL2 fallback, so compute and storage

@@ -46,7 +46,7 @@ export function buildCityScene(
   // Water surfaces (flooded courtyard). Phase 2/4 add ripples and SSR; for now a dark glossy sheet.
   for (let i = 0; i < city.water.length; i += 5) {
     const [x0, z0, x1, z1, y] = city.water.subarray(i, i + 5);
-    const waterMat = new THREE.MeshStandardNodeMaterial({ color: new THREE.Color(0.006, 0.008, 0.01), roughness: 0.08, metalness: 0 });
+    let waterMat: THREE.Material = new THREE.MeshStandardNodeMaterial({ color: new THREE.Color(0.006, 0.008, 0.01), roughness: 0.08, metalness: 0 });
     if (reflectionScale > 0) {
       // Planar reflection (flat flood water is the one case where it beats SSR: signs off screen still reflect).
       const refl = reflector({ resolutionScale: reflectionScale });
@@ -56,7 +56,11 @@ export function buildCityScene(
       const v = normalize(cameraPosition.sub(positionWorld));
       const fres = pow(float(1).sub(dot(v, vec3(0, 1, 0)).clamp(0, 1)), 4);
       // Dirty flood water: dark, slightly murky reflection; ripples come with the rain (Phase 5).
-      waterMat.emissiveNode = refl.rgb.mul(mix(float(0.35), float(0.85), fres)).mul(vec3(0.9, 0.95, 1.0));
+      // Unlit: the mirror already carries every light's highlight; an analytic GGX lobe on top doubled them
+      // (star-shaped hotspots) and showed lights the reflection correctly hides behind walls.
+      const m = new THREE.MeshBasicNodeMaterial();
+      m.colorNode = vec3(0.004, 0.005, 0.006).add(refl.rgb.mul(mix(float(0.35), float(0.85), fres)).mul(vec3(0.9, 0.95, 1.0)));
+      waterMat = m;
     }
     const w = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0), waterMat);
     w.rotation.x = -Math.PI / 2;

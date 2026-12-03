@@ -702,7 +702,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
             pos: { x: (inn.x0 + inn.x1) / 2, y: ty - 0.25, z: tz },
             color: [0.55, 1.0, 0.6],
             intensity: 2.0,
-            distance: 4.6,
+            distance: 3.0,
             priority: f < 3 ? 3 : 1,
             kind: 'fluoro',
           });
@@ -890,7 +890,15 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
         const mid = nx !== 0 ? (z0 + z1) / 2 : (x0 + x1) / 2;
         if (nx !== 0) mb.beam([plane, by, mid], [plane + nx * (out1 + 0.05), by, mid], 0.05, 0.05, MAT.METAL);
         else mb.beam([mid, by, plane], [mid, by, plane + nz * (out1 + 0.05)], 0.05, 0.05, MAT.METAL);
-        if (lit) lights.push({ pos: { x: (x0 + x1) / 2, y: y0 + h / 2, z: (z0 + z1) / 2 }, color: col, intensity: 1.2 + h * 0.4, distance: 8, priority: 2, kind: 'neon' });
+        if (lit) {
+          // One light 0.5 m off each lit face, so both the blade's neighbour walls and the street get colour.
+          const I = (1.2 + h * 0.4) * 2.2;
+          for (const s of [-1, 1]) {
+            const lx = nx !== 0 ? (x0 + x1) / 2 : (s < 0 ? x0 - 0.5 : x1 + 0.5);
+            const lz = nx !== 0 ? (s < 0 ? z0 - 0.5 : z1 + 0.5) : (z0 + z1) / 2;
+            lights.push({ pos: { x: lx, y: y0 + h / 2, z: lz }, color: col, intensity: I, distance: 7, priority: 2, kind: 'neon' });
+          }
+        }
       } else {
         const a1 = Math.min(f.a1 - 0.2, a + wdt);
         if (nx !== 0) {
@@ -905,9 +913,14 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
           mb.box(a + 0.08, y0 + 0.08, fz, a1 - 0.08, y0 + h - 0.08, fz + e, lit ? mat : MAT.GLASS, { skip: [nz > 0 ? 'nz' : 'pz'] });
         }
         if (lit) {
-          const lx = nx !== 0 ? plane + nx * 0.6 : (a + a1) / 2;
-          const lz = nz !== 0 ? plane + nz * 0.6 : (a + a1) / 2;
-          lights.push({ pos: { x: lx, y: y0 + h / 2, z: lz }, color: col, intensity: 1.0 + wdt * 0.3, distance: 8, priority: 2, kind: 'neon' });
+          // Points every ~1.6 m along the sign, 0.6 m off the wall: the wall around the sign takes its colour.
+          const n = Math.max(1, Math.round((a1 - a) / 1.6));
+          for (let k = 0; k < n; k++) {
+            const t = a + ((k + 0.5) / n) * (a1 - a);
+            const lx = nx !== 0 ? plane + nx * 0.6 : t;
+            const lz = nz !== 0 ? plane + nz * 0.6 : t;
+            lights.push({ pos: { x: lx, y: y0 + h / 2, z: lz }, color: col, intensity: (4 + h * 1.6) / Math.sqrt(n), distance: 7, priority: 2, kind: 'neon' });
+          }
         }
       }
     };
@@ -1033,7 +1046,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     const gx = (g.x0 + g.x1) / 2;
     mb.box(gx - 0.2, 3.0, g.z1 - 0.25, gx + 0.2, 3.25, g.z1, MAT.METAL);
     mb.box(gx - 0.15, 2.97, g.z1 - 0.22, gx + 0.15, 3.0, g.z1 - 0.03, MAT.EMISSIVE_AMBER, { skip: ['py'] });
-    lights.push({ pos: { x: gx, y: 2.6, z: g.z1 - 0.6 }, color: [1.0, 0.5, 0.16], intensity: 9, distance: 16, priority: 4, kind: 'sodium' });
+    lights.push({ pos: { x: gx, y: 2.6, z: g.z1 - 0.6 }, color: [1.0, 0.5, 0.16], intensity: 9, distance: 9, priority: 4, kind: 'sodium' });
     // A green-white fluorescent tube at the far (courtyard) end of the gap, at ground level.
     const ex = core.doorFace === 'E' ? g.x1 - 0.4 : g.x0 + 0.4;
     mb.box(ex - 0.05, 2.4, g.z0 + 0.4, ex + 0.05, 2.46, g.z1 - 0.4, MAT.EMISSIVE_GREEN);
@@ -1068,7 +1081,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
       const y = f * FLOOR_H + 2.3;
       mb.beam([x, f * FLOOR_H + 2.7, z], [x, y + 0.15, z], 0.01, 0.01, MAT.METAL);
       mb.box(x - 0.05, y, z - 0.05, x + 0.05, y + 0.12, z + 0.05, MAT.EMISSIVE_WARM);
-      lights.push({ pos: { x, y: y - 0.1, z }, color: [1.0, 0.66, 0.38], intensity: 2.0, distance: 8, priority: 3, kind: 'tungsten' });
+      lights.push({ pos: { x, y: y - 0.1, z }, color: [1.0, 0.66, 0.38], intensity: 6, distance: 5, priority: 3, kind: 'tungsten' });
     }
   }
 
@@ -1099,9 +1112,9 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
         pos: lp,
         target: { x: faceX - out * 2.5, y: tY, z: z + (i === 0 ? -1 : 1) },
         color: [1.0, 0.8, 0.6],
-        intensity: 9 * dist * dist,
+        intensity: 4 * dist * dist,
         distance: hTop + 6,
-        angle: 0.62,
+        angle: 0.42,
         penumbra: 1.0,
       });
     });
