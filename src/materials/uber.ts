@@ -17,10 +17,32 @@ import { sampleAO } from './ao';
 type N = any;
 const {
   Fn, attribute, uniformArray, texture, vec2, vec3, vec4, float, int, uint, hash, mix, smoothstep, fract,
-  floor, abs, max, min, clamp, sin, dot, normalize, cross, select, length, pow, exp, positionWorld, normalWorld,
+  floor, abs, max, min, clamp, sin, dot, normalize, sqrt, cross, select, length, pow, exp, positionWorld, normalWorld,
   cameraPosition, cameraViewMatrix, If, mrt, output, bool,
 } = TSL as any;
 const TAU_ = 6.283185307179586;
+
+/**
+ * Minimum roughness for analytic (punctual) light speculars. The scene's point lights stand in for area sources
+ * (sign faces, tubes, shop interiors) that are often hidden or off-surface; on glass (0.05) and puddles (0.025)
+ * GGX turned each into a sourceless pinpoint. Mirror detail comes from SSR, the planar reflector and the env map,
+ * which keep the material's real roughness. (A cheap stand-in for Karis' sphere-light lobe widening.)
+ */
+const DIRECT_MIN_ROUGHNESS = 0.35;
+
+class CityLightingModel extends (THREE as any).PhysicalLightingModel {
+  direct({ lightDirection, lightColor, reflectedLight }: N): void {
+    const { normalView, positionViewDirection, specularColor, specularColorBlended, specularF90, diffuseContribution, roughness, BRDF_GGX, BRDF_Lambert, F_Schlick } = TSL as any;
+    const dotNL: N = normalView.dot(lightDirection).clamp();
+    const irradiance: N = dotNL.mul(lightColor);
+    const halfDir: N = lightDirection.add(positionViewDirection).normalize();
+    const dotVH: N = positionViewDirection.dot(halfDir).clamp();
+    const F: N = F_Schlick({ f0: specularColor, f90: specularF90, dotVH });
+    const spec: N = BRDF_GGX({ lightDirection, f0: specularColorBlended, f90: specularF90, roughness: roughness.max(DIRECT_MIN_ROUGHNESS), f: null, USE_IRIDESCENCE: false, USE_ANISOTROPY: false });
+    reflectedLight.directDiffuse.addAssign(irradiance.mul(BRDF_Lambert({ diffuseColor: diffuseContribution })).mul(F.oneMinus()));
+    reflectedLight.directSpecular.addAssign(irradiance.mul(spec).mul((this as any).multiScatteringCompensation));
+  }
+}
 
 interface Row {
   layer: number;
@@ -56,7 +78,7 @@ const ROWS: Record<number, Row> = {
   [MAT.EMISSIVE_MAGENTA]: { layer: LAYER.PLASTER, tile: 1, tint: E(0.05, 0.05, 0.05), emissive: E(2.5, 0.38, 1.3) },
   [MAT.EMISSIVE_AMBER]: { layer: LAYER.PLASTER, tile: 1, tint: E(0.05, 0.05, 0.05), emissive: E(2.6, 1.25, 0.28) },
   [MAT.FACADE_CONCRETE]: { layer: LAYER.CONCRETE, tile: 2.4, tint: E(0.86, 0.85, 0.83), porosity: 0.85 },
-  [MAT.FACADE_PLASTER]: { layer: LAYER.PLASTER, tile: 2.4, tint: E(1, 1, 1), porosity: 0.8 },
+  [MAT.FACADE_PLASTER]: { layer: LAYER.PLASTER, tile: 2.4, tint: E(1, 1, 1), porosity: 0.8, normal: 0.6 },
   [MAT.FACADE_TILE]: { layer: LAYER.MOSAIC, tile: 1.2, tint: E(1, 1, 1), porosity: 0.25 },
   [MAT.PAINTED_WALL]: { layer: LAYER.PLASTER, tile: 2.4, tint: E(0.66, 0.72, 0.64), porosity: 0.3, normal: 0.6 },
 };
@@ -76,6 +98,9 @@ export interface UberOptions {
  */
 class UberMaterial extends THREE.MeshStandardNodeMaterial {
   ssrMRT: N = null;
+  override setupLightingModel(): N {
+    return new CityLightingModel();
+  }
   override setup(builder: N): N {
     const r = builder.renderer;
     const rt = r.getRenderTarget();
@@ -338,7 +363,7 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
       const onY: N = ty.lessThanEqual(tx).and(onBack.not());
       const wallCol: N = select(roomH.lessThan(0.33), vec3(0.42, 0.36, 0.26), select(roomH.lessThan(0.66), vec3(0.26, 0.34, 0.3), vec3(0.32, 0.32, 0.37)));
       const stripes: N = float(0.85).add(sin(hit.x.mul(40).add(hit.z.mul(40))).mul(0.08));
-      let room: N = select(onBack, wallCol.mul(stripes), select(onY, select(vy.lessThan(0), vec3(0.1, 0.07, 0.05), vec3(0.45, 0.43, 0.4)), wallCol.mul(0.6)));
+      let room: N = select(onBack, wallCol.mul(stripes), select(onY, select(vy.lessThan(0), vec3(0.16, 0.1, 0.06), vec3(0.5, 0.48, 0.45)), wallCol.mul(0.9)));
       const furn: N = onBack.and(hit.y.lessThan(mix(float(0.25), float(0.45), roomH))).and(abs(hit.x.sub(fract(roomH.mul(3.1)))).lessThan(0.22));
       room = select(furn, room.mul(0.3), room);
       const sil: N = onBack.and(fract(roomH.mul(29.3)).lessThan(0.07))
@@ -347,9 +372,25 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
       // Light: tungsten / fluorescent / TV. Falls off with depth and away from the ceiling fixture; corners darker.
       const lk: N = fract(roomH.mul(5.7));
       const lightC: N = select(lk.lessThan(0.55), vec3(1.0, 0.66, 0.36), select(lk.lessThan(0.85), vec3(0.68, 0.9, 1.0), vec3(0.3, 0.4, 1.0)));
-      const corner: N = float(1).sub(abs(hit.x.sub(0.5)).mul(0.9));
-      const fixture: N = float(0.25).add(smoothstep(0.1, 1.0, hit.y).mul(0.75)).mul(float(1).sub(hit.z.mul(0.55))).mul(corner);
-      const roomLit: N = room.mul(lightC).mul(fixture).mul(select(ground, float(1.6), float(1.05)));
+      // Room lighting: one point lamp per room (ceiling lamp; TV rooms: a low blue source at the back), inverse-
+      // square falloff and Lambert on the hit face, plus darkened edges/corners. This gives the depth cues (bright
+      // ceiling pool, darker floor and far corners) that make the box read as a room rather than a flat panel.
+      const Pm: N = hit.mul(vec3(2.4, 3.0, 3.6)); // metres: x across, y up, z into the room
+      const isTV: N = lk.greaterThanEqual(0.85);
+      const Lp: N = select(isTV, vec3(fract(roomH.mul(3.7)).mul(1.2).add(0.6), 0.7, 3.1),
+        vec3(fract(roomH.mul(3.7)).mul(0.8).add(0.8), 2.75, fract(roomH.mul(7.1)).mul(1.4).add(1.2)));
+      const dL: N = Lp.sub(Pm);
+      const d2: N = dot(dL, dL);
+      const nRoom: N = select(onBack, vec3(0, 0, -1), select(onY, select(vy.lessThan(0), vec3(0, 1, 0), vec3(0, -1, 0)),
+        select(vx.greaterThan(0), vec3(-1, 0, 0), vec3(1, 0, 0))));
+      const lambert: N = clamp(dot(nRoom, dL.div(sqrt(max(d2, 1e-4)))), 0, 1).mul(0.75).add(0.25);
+      const fluoro: N = lk.greaterThanEqual(0.55).and(isTV.not());
+      const atten: N = select(fluoro, float(0.55).add(float(0.6).div(d2.mul(0.12).add(1))), float(1.6).div(d2.mul(0.35).add(1)));
+      // Edge darkening: distance to the hit face's borders in its own 2D coordinates.
+      const fc: N = select(onBack, hit.xy, select(onY, hit.xz, hit.zy));
+      const eD: N = min(min(fc.x, float(1).sub(fc.x)), min(fc.y, float(1).sub(fc.y)));
+      const edgeAO: N = smoothstep(0.0, 0.14, eD).mul(0.5).add(0.5);
+      const roomLit: N = room.mul(lightC).mul(atten).mul(lambert).mul(edgeAO).mul(select(ground, float(1.5), float(1.0)));
       let interior: N = select(lit, roomLit, room.mul(0.008));
       // Curtains / blinds in the glass plane (they glow when the room is lit).
       const cur: N = fract(roomH.mul(11.3));
@@ -389,7 +430,7 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   m.aoNode = ao.ambient;
   // SSR weight for the post pipeline: puddles mirror-like, wet ground and glass a fresnel-ish sheen, dry
   // surfaces nothing. `output` is listed so a render without a pass MRT (the planar reflector) keeps its colour.
-  const sheen: N = clamp(puddle.add(wet.mul(float(1).sub(roughOut)).mul(0.55)).add(select(inGlass.and(broken.not()), float(0.25), float(0))), 0, 1);
+  const sheen: N = clamp(puddle.add(wet.mul(float(1).sub(roughOut)).mul(0.55).mul(mix(float(0.25), float(1), up))).add(select(inGlass.and(broken.not()), float(0.25), float(0))), 0, 1);
   // b: how much screen-space AO may darken the lit result (emitters keep their full brightness).
   const aoDirect: N = float(1).sub(clamp(dot(emissive, vec3(0.3, 0.5, 0.2)).mul(4), 0, 1));
   m.ssrMRT = mrt({ output, refl: vec3(sheen.mul(float(0.35).add(fresnel.mul(0.65))), clamp(roughOut, 0.02, 1), aoDirect) });

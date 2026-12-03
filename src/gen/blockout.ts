@@ -887,7 +887,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
         const [x0, x1] = nx !== 0 ? (nx > 0 ? [plane + out0, plane + out1] : [plane - out1, plane - out0]) : [a, a + th];
         const [z0, z1] = nz !== 0 ? (nz > 0 ? [plane + out0, plane + out1] : [plane - out1, plane - out0]) : [a, a + th];
         mb.box(x0, y0, z0, x1, y0 + h, z1, MAT.METAL);
-        const fm = lit ? mat : MAT.GLASS;
+        const fm = lit ? mat : MAT.METAL; // dead tube face: rough, no mirror glints
         if (nx !== 0) {
           mb.box(x0 + 0.06, y0 + 0.08, z0 - e, x1 - 0.06, y0 + h - 0.08, z0, fm, { skip: ['pz'] });
           mb.box(x0 + 0.06, y0 + 0.08, z1, x1 - 0.06, y0 + h - 0.08, z1 + e, fm, { skip: ['nz'] });
@@ -901,11 +901,13 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
         else mb.beam([mid, by, plane], [mid, by, plane + nz * (out1 + 0.05)], 0.05, 0.05, MAT.METAL);
         if (lit) {
           // One light 0.5 m off each lit face, so both the blade's neighbour walls and the street get colour.
-          const I = (1.2 + h * 0.4) * 2.2;
+          // Tall blades (> 2.5 m) get two points per face so the wash is a vertical strip, not a round blob.
+          const ys = h > 2.5 ? [0.3, 0.7] : [0.5];
+          const I = ((1.2 + h * 0.4) * 2.2) / Math.sqrt(ys.length);
           for (const s of [-1, 1]) {
             const lx = nx !== 0 ? (x0 + x1) / 2 : (s < 0 ? x0 - 0.5 : x1 + 0.5);
             const lz = nx !== 0 ? (s < 0 ? z0 - 0.5 : z1 + 0.5) : (z0 + z1) / 2;
-            lights.push({ pos: { x: lx, y: y0 + h / 2, z: lz }, color: col, intensity: I, distance: 7, priority: 2, kind: 'neon' });
+            for (const fy of ys) lights.push({ pos: { x: lx, y: y0 + h * fy, z: lz }, color: col, intensity: I, distance: 7, priority: 2, kind: 'neon' });
           }
         }
       } else {
@@ -914,12 +916,12 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
           const [x0, x1] = nx > 0 ? [plane, plane + th] : [plane - th, plane];
           mb.box(x0, y0, a, x1, y0 + h, a1, MAT.METAL);
           const fx = nx > 0 ? x1 : x0 - e;
-          mb.box(fx, y0 + 0.08, a + 0.08, fx + e, y0 + h - 0.08, a1 - 0.08, lit ? mat : MAT.GLASS, { skip: [nx > 0 ? 'nx' : 'px'] });
+          mb.box(fx, y0 + 0.08, a + 0.08, fx + e, y0 + h - 0.08, a1 - 0.08, lit ? mat : MAT.METAL, { skip: [nx > 0 ? 'nx' : 'px'] });
         } else {
           const [z0, z1] = nz > 0 ? [plane, plane + th] : [plane - th, plane];
           mb.box(a, y0, z0, a1, y0 + h, z1, MAT.METAL);
           const fz = nz > 0 ? z1 : z0 - e;
-          mb.box(a + 0.08, y0 + 0.08, fz, a1 - 0.08, y0 + h - 0.08, fz + e, lit ? mat : MAT.GLASS, { skip: [nz > 0 ? 'nz' : 'pz'] });
+          mb.box(a + 0.08, y0 + 0.08, fz, a1 - 0.08, y0 + h - 0.08, fz + e, lit ? mat : MAT.METAL, { skip: [nz > 0 ? 'nz' : 'pz'] });
         }
         if (lit) {
           // Points every ~1.6 m along the sign, 0.6 m off the wall: the wall around the sign takes its colour.
@@ -1018,7 +1020,9 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
         const z0 = z1 - tr.range(1.8, 2.6);
         if (z0 < Math.max(wall.rect.z0, a.z0) + 0.5) break;
         // (Phase 2: the facade material renders the lit shopfronts; only their light spill on the ground remains.)
-        lights.push({ pos: { x: px + n * 1.0, y: 1.6, z: (z0 + z1) / 2 }, color: [1.0, 0.72, 0.45], intensity: 2.6, distance: 6, priority: 4, kind: 'tungsten' });
+        // The spill source sits inside the shop (0.5 m behind the facade, ceiling height): it still lights the street
+        // and the opposite wall, but N.L < 0 on the shopfront itself, so its glass shows no sourceless highlight.
+        lights.push({ pos: { x: px - n * 0.5, y: 2.4, z: (z0 + z1) / 2 }, color: [1.0, 0.72, 0.45], intensity: 4, distance: 7, priority: 4, kind: 'tungsten' });
       }
     }
     if (!lampDone) {
@@ -1082,16 +1086,19 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     const info = C.collapse!;
     const tr = new Rng(layout.seed, 5000);
     const W = info.face === 'W';
+    // Floors stratified over the section (one lamp per sixth) so every seed shows lamps up its height; placed
+    // near the cut so the pool lands on the slab edge seen from the catwalk; ~0.2 m shade so the bulb reads.
+    const maxF = Math.max(1, Math.min(info.intactFloors - 1, 10));
     for (let i = 0; i < 6; i++) {
-      const f = tr.int(1, Math.max(1, Math.min(info.intactFloors - 1, 10)));
+      const f = Math.min(maxF, 1 + Math.floor(((i + tr.range(0, 1)) / 6) * maxF));
       const l = info.loss[f];
       if (!Number.isFinite(l)) continue;
-      const d = Math.min(rectW(C.rect) - 1, l + tr.range(0.8, 2.5));
+      const d = Math.min(rectW(C.rect) - 1, l + tr.range(0.3, 1.2));
       const x = W ? C.rect.x0 + d : C.rect.x1 - d;
       const z = tr.range(C.rect.z0 + 1.5, C.rect.z1 - 1.5);
       const y = f * FLOOR_H + 2.3;
       mb.beam([x, f * FLOOR_H + 2.7, z], [x, y + 0.15, z], 0.01, 0.01, MAT.METAL);
-      mb.box(x - 0.05, y, z - 0.05, x + 0.05, y + 0.12, z + 0.05, MAT.EMISSIVE_WARM);
+      mb.box(x - 0.1, y, z - 0.1, x + 0.1, y + 0.16, z + 0.1, MAT.EMISSIVE_WARM);
       lights.push({ pos: { x, y: y - 0.1, z }, color: [1.0, 0.66, 0.38], intensity: 6, distance: 5, priority: 3, kind: 'tungsten' });
     }
   }
@@ -1123,7 +1130,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
         pos: lp,
         target: { x: faceX - out * 2.5, y: tY, z: z + (i === 0 ? -1 : 1) },
         color: [1.0, 0.8, 0.6],
-        intensity: 4 * dist * dist,
+        intensity: 2.5 * dist * dist,
         distance: hTop + 6,
         angle: 0.42,
         penumbra: 1.0,

@@ -63,7 +63,7 @@ async function buildCity(
   scene.add(createSky());
   if (!params.webgl) {
     scene.environment = createSkyEnvironment(renderer);
-    scene.environmentIntensity = 1.0;
+    scene.environmentIntensity = 0.7; // cooler, lower fill so neon washes carry the contrast (Phase 1.5 review r2)
   }
   const fog = new THREE.FogExp2(FOG, 0.0045);
   scene.fog = fog;
@@ -118,7 +118,22 @@ async function buildCity(
     camera.fov = vp.fov;
     camera.updateProjectionMatrix();
   };
-  const start = vpByName.get(params.view ?? 'entry')!;
+  let start = vpByName.get(params.view ?? 'entry')!;
+  // Debug framing: ?fwd=m moves the viewpoint along its view direction (close-ups of materials / windows),
+  // ?cam=x,y,z,yawDeg,pitchDeg[,fov] replaces it.
+  {
+    const q = new URLSearchParams(location.search);
+    const fwd = Number(q.get('fwd') ?? 0);
+    const cam = (q.get('cam') ?? '').split(',').map(Number);
+    if (cam.length >= 5 && cam.every(Number.isFinite)) {
+      const [x, y, z, yd, pd, fov] = cam;
+      start = { ...start, pos: { x, y, z }, stand: { x, y: y - 1.65, z }, yaw: (yd * Math.PI) / 180, pitch: (pd * Math.PI) / 180, fov: fov || start.fov };
+    } else if (fwd) {
+      const d = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(start.pitch, start.yaw, 0, 'YXZ')).multiplyScalar(fwd);
+      const pos = { x: start.pos.x + d.x, y: start.pos.y + d.y, z: start.pos.z + d.z };
+      start = { ...start, pos, stand: { x: pos.x, y: pos.y - 1.65, z: pos.z } };
+    }
+  }
   goTo(start);
   if (params.shot) fixedCam = start;
 

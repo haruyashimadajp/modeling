@@ -1,6 +1,10 @@
 // The single AO abstraction (PLAN §5.4). Every material reads occlusion and rain exposure through these
-// functions, so the source can change (per-vertex bake now; the coarse 3D AO/sky volume and per-module AO next)
-// without touching the weathering code.
+// functions, so the source can change without touching the weathering code. Layers:
+//   (a) coarse 3D AO / sky-visibility volume (worker bake at load)          -> useAOVolume()
+//   (b) per-module-variant AO, baked into each kitbash variant's vertices   -> the `surf.y` vertex channel
+//       (Phase 3 modules write it; structural geometry leaves it at 1). Multiplied into (a) here.
+//   (c) GTAO, screen space                                                   -> post chain (builtin AO context)
+// The WebGL2 fallback has no volume: there `surf.y`/`surf.w` carry the legacy per-vertex bake.
 
 import * as THREE from 'three/webgpu';
 import * as TSL from 'three/tsl';
@@ -51,6 +55,7 @@ export function useAOVolume(v: { origin: [number, number, number]; cell: number;
     const above = smoothstep(origin.y.add(size.y).sub(2), origin.y.add(size.y), positionWorld.y);
     const ao = max(s.r, above);
     const sky = max(s.g, above);
-    return { ambient: ao.mul(ao).mul(float(0.25).add(sky.mul(0.75))), sky };
+    const moduleAO = attribute('surf', 'vec4').y; // layer (b)
+    return { ambient: ao.mul(ao).mul(float(0.25).add(sky.mul(0.75))).mul(moduleAO), sky };
   });
 }
