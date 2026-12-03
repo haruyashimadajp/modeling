@@ -361,20 +361,25 @@ level with neighbouring facades and lamp pools ~4.8:1 against slabs, Low reflect
 - **Uber material** (`src/materials/uber.ts`): one MeshStandardNodeMaterial for all city geometry, material ID per
   vertex (`surf.x`) into a uniform table (layer, tile size, roughness, normal strength, tint, porosity, emissive,
   metalness). Box (dominant-axis) mapping on axis-aligned faces; true triplanar blend (world-space detail normals)
-  only on oblique surfaces (rubble, tilted slabs, stair soffits), branch-gated. Anti-repetition: second sample at a
-  non-integer scale/offset blended by a 24 m macro mask; puddles from two incommensurate (one rotated) scales.
-- **Weathering** reads AO only through `src/materials/ao.ts`: grime in occluded areas and at wall bases, rain
-  streaks from slab edges (stronger in dead zones, scaled by sky exposure), rust on metal from cavities/edges,
-  moss on up-facing surfaces in dead zones. Two-tone institutional paint in the stair core.
+  only on oblique surfaces (rubble, tilted slabs, stair soffits), branch-gated. Anti-repetition: a second sample of the
+  same tile at the same scale, shifted by a per-block offset that keeps grids aligned, picked by a 24 m macro mask;
+  puddles from two incommensurate (one rotated) scales. Heavy selects are branchless (`pick()`), see review below.
+- **Weathering** reads AO only through `src/materials/ao.ts`: grime in occluded areas, at wall bases and above
+  storey lines; soot below slab edges; narrow rain streaks hanging from window sills and slab edges (own length
+  and width each, denser in dead zones, sky-gated); tall water stains; per-bay paint fade; rust on metal from
+  cavities/edges; moss on up-facing surfaces and wet streaks in dead zones; weathered roller shutters. Two-tone
+  institutional paint in the stair core. `?debugweather=1` shows the masks.
 - **Wetness and puddles**: wetness from sky visibility (rain exposure) plus street-level runoff; porosity
-  darkening, roughness drop; puddles in low cavities on flat ground with animated rain ripples (branch-gated).
-- **POM** at High (8 steps) and Photo (16): unrolled linear search on the detail height + secant step, 3 cm relief
-  scaled by the material's normal strength (`?pom=N` to override).
+  darkening, roughness drop; puddles in low cavities on flat ground (not on rubble) with sparse animated rain
+  ripples (`src/materials/rain.ts`, shared with the flood, where they wobble the planar reflection).
+- **POM** at High (8 steps) and Photo (16): unrolled linear search on the detail height + secant step, relief per
+  material (rubble 7 cm ... mosaic 4 mm), faded out past 12 m (`?pom=N` to override).
 - **Interior mapping on every facade window** (per-vertex facade coordinates `fac`, ~1.2 m bays): rooms 2 bays x
   1 floor x 3.6 m, hashed wall colours, floor/ceiling, back-wall furniture and occasional silhouettes, one point
   lamp per room (tungsten / fluorescent / TV) with inverse-square falloff, Lambert and edge darkening; curtains and
-  blinds in the glass plane; lit fraction from the zone's "alive" value; broken, boarded and shuttered states.
-  Ground floors are shopfronts (tall glazing or shutters). The Phase 1 placeholder shopfront panels are gone.
+  blinds in the glass plane; fluorescent tubes drawn on the ceiling; lit fraction from the zone's "alive" value;
+  broken, boarded and shuttered states. Ground floors are shops (tall glazing with shelving, goods and a counter,
+  no TV light) or shutters. The Phase 1 placeholder shopfront panels are gone.
 - **Reflections**: SSR (r187 SSRNode) for wet ground and glass outside the courtyard, driven by a per-pixel
   reflectivity/roughness MRT the uber material writes; the flood keeps the planar reflector (unlit mirror +
   fresnel). Sky environment map (PMREM of the sky dome) for glossy env reflections.
@@ -431,6 +436,64 @@ Engineer (B), Phase 2 part: 0 critical, 2 major, 10 minor.
   material reads `surf.y` directly (fallback only); thin kitbash must stay out of the AO occluders (known issue);
   SSGINode not evaluated (known issue). POM in the reflector pass left on (the reflector renders at reduced
   resolution; revisit with Phase 8 profiling).
+
+Art (A), Phase 1.5 part (verification of the round-2 art fixes): phantom bulbs, sourceless pools, neon false
+emitters, collapse lamps and tall blades all verified fixed. Minors:
+- [A min] Rooftop shack wash with its bulb hidden behind a roof box -> a pole work lamp and a festoon of bulbs from
+  it to the shack's bracket put visible sources in front of the lit surfaces.
+- [A min] Rooftop sign under-lit its surroundings -> two neon points along the panel at 6 (was one at 3).
+- [A min, deferred] Soft pink lobes on glass next to magenta blades (the 0.35 punctual roughness floor turns a
+  blade's points into round blobs): Phase 4 area-light lobes (see HANDOFF risk on the roughness floor).
+- [A min, deferred] Collapse section's lowest third near-black: Phase 3/6 dress the section; logged.
+- [A min, partly] Stairwell khaki cast: rain streaks are now gated by sky exposure (none indoors); the warm cast
+  itself is left for Phase 4 colour grading.
+
+Art (A), Phase 2 part: 2 critical, 5 major, 8 minor. Verdict on the renders: criterion 1 partial (wet: yes;
+weathered: no; rooftop unreadable), criterion 2 pass, criterion 3 pass.
+- [A crit] Weathering did not read (no visible rain streaks, clean identical shutters, clean pale walls) ->
+  streaks rebuilt as narrow tracks (6 cm columns, 1.5-4 cm wide, own length each) hanging from window sills (fac
+  cell) and slab edges, denser and longer in dead zones, sky-gated; soot band below slab edges, dirt above storey
+  lines, tall water stains from the macro layer, per-bay paint fade on facades, moss in the wettest streaks of dead
+  facades. Shutters: a colour per shop, analytic slat normals, rust from the bottom rail, street dirt, streaks.
+  `?debugweather=1` shows the masks (r streaks, g grime, b stains).
+- [A crit] Rooftop unreadable (mean luma 34, black props) -> city-glow fill on sky-exposed surfaces (proportional
+  to the AO volume's sky term, stronger on vertical faces; alleys barely get it), the pole lamp + festoon, the
+  stronger sign. Rooftop mean luma 34 -> ~50.
+- [A maj] Cracks drew fbm isolines (meanders, closed rings, topographic look) and the anti-repetition sample
+  magnified features 2.4x -> cracks are borders of a domain-warped Worley pattern (F2-F1) kept only in sparse
+  patches, tapering and gapped, with depth mostly in albedo/cavity; the second sample is the same tile at the same
+  scale, shifted by a per-block offset that keeps every layer's grid aligned (multiples of 1/2 x 1/4 tile).
+  Concrete pores made shallower.
+- [A maj] Rubble read as crazy paving -> two chunk scales (big pieces, small debris between them), domed by F1,
+  border darkening 0.3, per-chunk material (grey, pale fracture, brick, dark), rebar ends.
+- [A maj] Flood was black glass -> the puddles' rain ripples (now shared, `rain.ts`) offset the reflector lookup and
+  add a faint crest sheen, faded over 6-32 m.
+- [A maj] Ripples read as stamped rings -> 6 and 8.3 cells per metre, each cell live for ~35 % of its cycles,
+  amplitude 0.35 -> 0.16, faded out by ~9 m; puddle thresholds slightly raised.
+- [A maj] Shopfronts read as flat blue panels -> no TV rooms on ground floors (tungsten or fluorescent only),
+  shelving with goods on back and side walls, a counter band, ground boost 1.5 -> 1.25, shopfront glass SSR weight
+  0.25 -> 0.55.
+- [A min] Fluorescent rooms read as lightboxes -> steeper falloff and the tube drawn on the ceiling.
+- [A min] POM invisible -> per-material relief (rubble 7 cm, paving 1.5 cm, corrugated 2.5 cm, mosaic 4 mm, else
+  2 cm), faded out past 12 m. Judging it needs a close High shot (owner check on the Mac).
+- [A min] Wet rubble glitter -> no puddles on rubble, wet roughness floor 0.22, SSR weight on rubble x0.15.
+- [A min, deferred] SSR breaks into confetti at Low (market): quality 0.75 means more ray steps per pixel and was
+  not judged visually here; a roughness blur needs a mip chain. Phase 4 (reflections pass) with real-GPU numbers.
+- [A min] Tarps plasticky -> larger creases and dirt (tile 2.4 m); sag shading and backlight need geometry
+  (Phase 3).
+- [A min] Moss not verifiable -> moss also grows in the wettest streak zones on dead facades; re-check on the
+  rooftop/bridge in the next round.
+- [A min] AO contact weak at the market -> re-check at HEAD (GTAO changed after these renders).
+- [A min, out of scope] Backdrop near row reads as cardboard: Phase 3/4.
+
+Found while fixing (not a reviewer finding, but the biggest change of the round): **the uber fragment shader had
+duplicated itself.** TSL compiles `select()` into if/else blocks, and a shared node first built inside a branch is
+regenerated in every branch and for every material output. Dumping the WGSL (`renderer.debug.getShaderAsync`)
+showed 6.5k lines and 168 texture fetches at HEAD (12k lines / 340 fetches after the weathering additions) for ~15
+distinct fetches. Heavy selects became branchless `pick()` (mix by a 0/1 weight) and the If-blocks no longer
+reference heavy nodes: now 1.5k lines and 15 fetches; compile 1.9 s -> 1.0 s and the entry view renders ~1.5x
+faster than HEAD in software (relative only; real-GPU cost unmeasured, but every output had been recomputing the
+texture chain, so the gain should carry over). Rule recorded in uber.ts next to `pick()`.
 
 ## Decisions
 

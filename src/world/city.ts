@@ -6,7 +6,8 @@ import { createBlockoutMaterial } from '../materials/blockout';
 import { createUberMaterial } from '../materials/uber';
 import type { MaterialTextures } from '../materials/textures';
 import { createBackdrop } from './backdrop';
-import { positionWorld, cameraPosition, normalize, dot, float, pow, mix, vec3 } from 'three/tsl';
+import { positionWorld, cameraPosition, normalize, dot, float, pow, mix, vec3, screenUV, length, smoothstep } from 'three/tsl';
+import { rainRipple } from '../materials/rain';
 import { reflector } from './ReflectorNodeRZ.js';
 
 export interface CityScene {
@@ -21,11 +22,12 @@ export function buildCityScene(
   tex: MaterialTextures | null,
   time: { value: number },
   pomSteps = 0,
+  debugWeather = false,
 ): CityScene {
   const group = new THREE.Group();
   group.name = 'city';
   // Uber material when the baked texture arrays exist (WebGPU); flat blockout palette on the WebGL2 fallback.
-  const material = tex ? createUberMaterial({ tex, time, pomSteps }) : createBlockoutMaterial();
+  const material = tex ? createUberMaterial({ tex, time, pomSteps, debugWeather }) : createBlockoutMaterial();
   const meshes: THREE.Mesh[] = [];
   for (const c of city.chunks) {
     const g = new THREE.BufferGeometry();
@@ -56,11 +58,18 @@ export function buildCityScene(
       group.add(refl.target);
       const v = normalize(cameraPosition.sub(positionWorld));
       const fres = pow(float(1).sub(dot(v, vec3(0, 1, 0)).clamp(0, 1)), 4);
-      // Dirty flood water: dark, slightly murky reflection; ripples come with the rain (Phase 5).
+      // Rain on the flood: the same drop ripples as the puddles (rain.ts) wobble the mirror lookup and catch a faint
+      // sheen on the ring crests, so the pool reads as water being rained on rather than black glass.
+      // Faded over a longer range than the puddles: at the courtyard's 8-25 m the rings are a shimmer, not detail.
+      const rg = rainRipple(positionWorld.xz, time as never).mul(smoothstep(32.0, 6.0, length(positionWorld.sub(cameraPosition))));
+      refl.uvNode = screenUV.flipX().add(rg.mul(0.006));
+      const crest = length(rg).mul(fres.mul(0.7).add(0.3));
+      // Dirty flood water: dark, slightly murky reflection.
       // Unlit: the mirror already carries every light's highlight; an analytic GGX lobe on top doubled them
       // (star-shaped hotspots) and showed lights the reflection correctly hides behind walls.
       const m = new THREE.MeshBasicNodeMaterial();
-      m.colorNode = vec3(0.004, 0.005, 0.006).add(refl.rgb.mul(mix(float(0.35), float(0.85), fres)).mul(vec3(0.9, 0.95, 1.0)));
+      m.colorNode = vec3(0.004, 0.005, 0.006).add(refl.rgb.mul(mix(float(0.35), float(0.85), fres)).mul(vec3(0.9, 0.95, 1.0)))
+        .add(vec3(0.012, 0.01, 0.016).mul(crest));
       waterMat = m;
     }
     const w = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0), waterMat);

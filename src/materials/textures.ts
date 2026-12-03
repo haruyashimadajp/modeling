@@ -126,6 +126,23 @@ function worley(uv: N, period: number, seed: number): N {
   return vec3(f1, f2, id);
 }
 
+/**
+ * Crack network: borders of a domain-warped cellular pattern (F2 - F1), kept only inside sparse low-frequency
+ * patches (`coverage` of the tile), tapering to nothing at the patch edges and broken by gaps. Unlike fbm
+ * isolines this gives straight-ish segments that branch and end, instead of meanders and closed loops.
+ * `width` is in cell units at full strength. Returns 0..1 (1 = crack centre).
+ */
+function cracks(uv: N, period: number, seed: number, width: number, coverage: number): N {
+  const warp = vec2(fbm(uv, 4, 3, seed + 1), fbm(uv, 4, 3, seed + 2)).mul(0.45 / period);
+  const w = worley(uv.add(warp), period, seed);
+  const border = w.y.sub(w.x);
+  const patchN = fbm(uv, 2, 3, seed + 4).mul(0.5).add(0.5);
+  const mask = smoothstep(1 - coverage - 0.06, 1 - coverage + 0.1, patchN);
+  const gaps = smoothstep(-0.25, 0.2, fbm(uv, period * 3, 2, seed + 5));
+  const wd = max(mask.mul(gaps).mul(width), 1e-4);
+  return smoothstep(wd, wd.mul(0.3), border).mul(smoothstep(0.02, 0.15, mask.mul(gaps)));
+}
+
 /** Distance (tile units) to the nearest grid line of an n x n grid. */
 const gridDist = (t: N, n: number): N => abs(fract(t.mul(n).add(0.5)).sub(0.5)).div(n);
 
@@ -143,9 +160,8 @@ function concrete(uv: N): Surface {
   const mottle = fbm(uv, 3, 5, 1);
   const fine = fbm(uv, 24, 3, 2);
   const w = worley(uv, 40, 3);
-  const pore = smoothstep(0.1, 0.02, w.x).mul(select(w.z.greaterThan(0.7), float(1), float(0)));
-  const ridged = float(1).sub(abs(fbm(uv, 4, 4, 4)));
-  const crack = smoothstep(0.988, 0.998, ridged).mul(smoothstep(0.1, 0.4, fbm(uv, 2, 2, 5))).mul(0.7);
+  const pore = smoothstep(0.07, 0.015, w.x).mul(select(w.z.greaterThan(0.7), float(1), float(0)));
+  const crack = cracks(uv, 4, 4, 0.05, 0.18).mul(0.8);
   // Formwork: panel joints every 1/4 tile vertically, 1/2 horizontally; tie holes on a grid.
   const joint = max(smoothstep(0.004, 0.0015, gridDist(uv.y, 4)), smoothstep(0.004, 0.0015, gridDist(uv.x, 2)));
   const tie = smoothstep(0.012, 0.006, vec2(gridDist(uv.x, 4), gridDist(uv.y.add(0.125), 4)).length());
@@ -154,7 +170,7 @@ function concrete(uv: N): Surface {
   return {
     albedo: vec3(base).mul(vec3(1.0, 0.975, 0.94)).mul(float(1).sub(dark)),
     rough: float(0.9).sub(fine.mul(0.05)),
-    height: clamp(float(0.55).add(fine.mul(0.12)).add(mottle.mul(0.08)).sub(pore.mul(0.35)).sub(crack.mul(0.45)).sub(joint.mul(0.3)).sub(tie.mul(0.4)), 0, 1),
+    height: clamp(float(0.55).add(fine.mul(0.12)).add(mottle.mul(0.08)).sub(pore.mul(0.15)).sub(crack.mul(0.15)).sub(joint.mul(0.3)).sub(tie.mul(0.4)), 0, 1),
     cavity: float(1).sub(max(max(pore.mul(0.7), crack), max(joint.mul(0.7), tie))),
   };
 }
@@ -165,13 +181,13 @@ function plaster(uv: N): Surface {
   const flakeN = fbm(uv, 6, 5, 11).add(fbm(uv, 20, 2, 15).mul(0.25));
   const flake = smoothstep(0.44, 0.47, flakeN); // paint gone -> rough render underneath
   const fine = fbm(uv, 32, 3, 12);
-  const crack = smoothstep(0.994, 0.999, float(1).sub(abs(fbm(uv, 3, 4, 13)))).mul(smoothstep(0.0, 0.3, fbm(uv, 2, 2, 16))).mul(0.4);
+  const crack = cracks(uv, 5, 13, 0.035, 0.15).mul(0.55);
   const paint = float(0.62).add(fbm(uv, 2, 3, 14).mul(0.05)).add(fine.mul(0.015));
   const under = float(0.34).add(fine.mul(0.05));
   return {
     albedo: vec3(mix(paint, under, flake)).mul(float(1).sub(crack.mul(0.45))),
     rough: mix(float(0.62), float(0.92), flake),
-    height: clamp(float(0.6).sub(flake.mul(0.07)).add(fine.mul(0.05)).sub(crack.mul(0.12)), 0, 1),
+    height: clamp(float(0.6).sub(flake.mul(0.07)).add(fine.mul(0.05)).sub(crack.mul(0.05)), 0, 1),
     cavity: float(1).sub(max(crack, flake.mul(0.15))),
   };
 }
@@ -181,12 +197,12 @@ function asphalt(uv: N): Surface {
   const stone = smoothstep(0.42, 0.25, w.x).mul(select(w.z.greaterThan(0.45), float(1), float(0)));
   const fine = fbm(uv, 48, 2, 22);
   const patch = smoothstep(0.15, 0.2, fbm(uv, 2, 3, 23)); // repair patches: blacker, smoother
-  const crack = smoothstep(0.97, 0.995, float(1).sub(abs(fbm(uv, 3, 4, 24))));
+  const crack = cracks(uv, 5, 24, 0.07, 0.3);
   const base = mix(float(0.075).add(fine.mul(0.015)), float(0.045), patch);
   return {
     albedo: vec3(base.add(stone.mul(w.z).mul(0.12))).mul(float(1).sub(crack.mul(0.5))),
     rough: mix(float(0.93), float(0.82), patch),
-    height: clamp(float(0.45).add(stone.mul(0.3)).add(fine.mul(0.08)).sub(crack.mul(0.4)), 0, 1),
+    height: clamp(float(0.45).add(stone.mul(0.3)).add(fine.mul(0.08)).sub(crack.mul(0.2)), 0, 1),
     cavity: float(1).sub(max(crack, smoothstep(0.25, 0.45, w.x).mul(0.3))),
   };
 }
@@ -275,25 +291,36 @@ function corrugated(uv: N): Surface {
 }
 
 function rubble(uv: N): Surface {
-  const w = worley(uv, 9, 81);
-  const edge = smoothstep(0.08, 0.0, w.y.sub(w.x));
+  // Two chunk scales (big broken pieces + small debris between them), domed by F1 so each chunk is shaded as a
+  // lump rather than outlined; mild border darkening; per-chunk material (grey concrete, pale fresh fracture,
+  // brick red, dark) and the odd rust-stained rebar end.
+  const big = worley(uv, 5, 81);
+  const small = worley(uv, 17, 84);
+  const useSmall = big.y.sub(big.x).lessThan(0.22); // the gaps between big chunks are filled with small debris
+  const f1 = select(useSmall, small.x, big.x);
+  const edgeD = select(useSmall, small.y.sub(small.x), big.y.sub(big.x).mul(1.0));
+  const id = select(useSmall, small.z, big.z);
+  const edge = smoothstep(0.1, 0.0, edgeD);
   const fine = fbm(uv, 32, 3, 82);
-  const tone = float(0.26).add(w.z.mul(0.12)).add(fine.mul(0.04));
+  const kind = fract(id.mul(13.7));
+  const col = select(kind.lessThan(0.5), vec3(0.3, 0.29, 0.27), select(kind.lessThan(0.7), vec3(0.46, 0.44, 0.4),
+    select(kind.lessThan(0.85), vec3(0.32, 0.15, 0.1), vec3(0.14, 0.135, 0.13))));
   const rebar = smoothstep(0.985, 0.995, latticeHash(floor(uv.x.mul(64)), floor(uv.y.mul(64)), 83));
+  const dome = float(1).sub(f1.mul(select(useSmall, float(1.1), float(0.8))));
   return {
-    albedo: mix(vec3(tone).mul(vec3(1.0, 0.97, 0.93)), vec3(0.06), edge.mul(0.8)).add(vec3(0.12, 0.04, 0.0).mul(rebar)),
-    rough: float(0.95),
-    height: clamp(float(1).sub(w.x.mul(0.9)).sub(edge.mul(0.4)).add(fine.mul(0.06)), 0, 1),
-    cavity: float(1).sub(edge),
+    albedo: col.mul(float(0.85).add(id.mul(0.3)).add(fine.mul(0.08))).mul(float(1).sub(edge.mul(0.3))).add(vec3(0.12, 0.04, 0.0).mul(rebar)),
+    rough: float(0.93),
+    height: clamp(dome.mul(select(useSmall, float(0.45), float(0.9))).add(fine.mul(0.05)), 0, 1),
+    cavity: float(1).sub(edge.mul(0.6)),
   };
 }
 
 function tarp(uv: N): Surface {
   const weave = sin(uv.x.mul(240 * TAU)).mul(sin(uv.y.mul(240 * TAU))).mul(0.5).add(0.5);
-  const crease = float(1).sub(abs(fbm(uv, 3, 4, 91)));
-  const dirt = smoothstep(0.1, 0.5, fbm(uv, 2, 4, 92));
+  const crease = float(1).sub(abs(fbm(uv, 2, 4, 91)));
+  const dirt = smoothstep(0.0, 0.5, fbm(uv, 2, 4, 92)).add(smoothstep(0.3, 0.6, fbm(uv, 4, 3, 93)).mul(0.5));
   return {
-    albedo: vec3(0.62).mul(float(0.92).add(weave.mul(0.08))).mul(float(1).sub(dirt.mul(0.35))),
+    albedo: vec3(0.62).mul(float(0.92).add(weave.mul(0.08))).mul(float(0.8).add(crease.mul(0.3))).mul(float(1).sub(clamp(dirt, 0, 1).mul(0.45))),
     rough: float(0.72),
     height: clamp(crease.mul(0.6).add(weave.mul(0.08)), 0, 1),
     cavity: float(0.8).add(crease.mul(0.2)),

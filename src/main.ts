@@ -58,7 +58,7 @@ async function buildCity(
   // AO layer (a): materials read occlusion / rain exposure from the baked volume (through src/materials/ao.ts).
   if (city.aoVolume && !params.webgl) useAOVolume(city.aoVolume);
   const simTime = uniform(0);
-  const cs = buildCityScene(city, preset.planarReflection, tex, simTime, preset.pomSteps);
+  const cs = buildCityScene(city, preset.planarReflection, tex, simTime, preset.pomSteps, new URLSearchParams(location.search).get('debugweather') === '1');
   scene.add(cs.group);
   scene.add(createSky());
   if (!params.webgl) {
@@ -317,7 +317,7 @@ async function main(): Promise<void> {
         };
         const device = (renderer.backend as unknown as { device?: GPUDevice }).device;
         const idle = device ? device.queue.onSubmittedWorkDone() : Promise.resolve();
-        const timeout = new Promise<never>((_, rej) => setTimeout(() => rej(new Error('GPU did not go idle within 60 s')), 60000));
+        const timeout = new Promise<never>((_, rej) => setTimeout(() => rej(new Error('GPU did not go idle within 180 s')), 180000));
         Promise.race([idle, timeout])
           .then(() => {
             window.__shot!.ready = true;

@@ -361,7 +361,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     return false;
   }
 
-  function shack(x: number, y: number, z: number, w: number, d: number, tr: Rng): void {
+  function shack(x: number, y: number, z: number, w: number, d: number, tr: Rng): V3 {
     const h0 = tr.range(2.0, 2.3);
     const h1 = h0 + tr.range(0.25, 0.5);
     solid(x, y, z, x + w, y + h0, z + d, MAT.CORRUGATED, ['ny'], { segU: 9, segV: 9 });
@@ -376,6 +376,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     mb.beam([bx, y + 1.95, bz], [bx, y + 1.95, bz + 0.35], 0.02, 0.02, MAT.METAL);
     mb.box(bx - 0.05, y + 1.8, bz + 0.3, bx + 0.05, y + 1.92, bz + 0.4, MAT.EMISSIVE_WARM);
     lights.push({ pos: { x: bx, y: y + 1.75, z: bz + 0.45 }, color: [1.0, 0.68, 0.4], intensity: 5, distance: 10, priority: 3, kind: 'tungsten' });
+    return [bx, y + 1.95, bz + 0.35];
   }
 
   /** The rooftop landmark: dressing placed in the view cone from the bridge landing (3-12 m). */
@@ -433,7 +434,36 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     // (Roofs are 10-13 m across the view diagonal: fall back to nearer spots so the shack and its lamp exist.)
     const shD = tr.range(10, 12);
     const sh = place(shD, 2.4, 1.6) ?? place(shD * 0.75, 2.8, 1.4) ?? place(shD * 0.6, 3.4, 1.3);
-    if (sh) shack(sh[0] - 1.2, y, sh[1] - 1, 2.4, 2.0, tr);
+    const bracket = sh ? shack(sh[0] - 1.2, y, sh[1] - 1, 2.4, 2.0, tr) : null;
+    // Work lamp on a pole between the viewpoint and the tank (lights the tank's near side and the deck, source in
+    // view), and a festoon of bulbs from the pole to the shack's bracket: someone lives up here.
+    const pole = place(3.6, 1.9, 0.8);
+    if (pole) {
+      const [qx, qz] = pole;
+      const top: V3 = [qx, y + 2.7, qz];
+      const arm: V3 = [qx + dx * 0.55, y + 2.6, qz + dz * 0.55];
+      mb.beam([qx, y, qz], top, 0.06, 0.06, MAT.METAL);
+      mb.beam(top, arm, 0.04, 0.04, MAT.METAL);
+      mb.box(arm[0] - 0.1, arm[1] - 0.16, arm[2] - 0.1, arm[0] + 0.1, arm[1] - 0.04, arm[2] + 0.1, MAT.METAL);
+      mb.box(arm[0] - 0.06, arm[1] - 0.24, arm[2] - 0.06, arm[0] + 0.06, arm[1] - 0.16, arm[2] + 0.06, MAT.EMISSIVE_WARM);
+      lights.push({ pos: { x: arm[0], y: arm[1] - 0.4, z: arm[2] }, color: [1.0, 0.72, 0.46], intensity: 4.5, distance: 9, priority: 4, kind: 'tungsten' });
+      cb.box(qx - 0.06, y, qz - 0.06, qx + 0.06, y + 2.7, qz + 0.06);
+      if (bracket) {
+        const n = 8;
+        const sag = 0.55;
+        let prev: V3 = top;
+        for (let k = 1; k <= n; k++) {
+          const t = k / n;
+          const p: V3 = [top[0] + (bracket[0] - top[0]) * t, top[1] + (bracket[1] - top[1]) * t - sag * 4 * t * (1 - t), top[2] + (bracket[2] - top[2]) * t];
+          mb.beam(prev, p, 0.012, 0.012, MAT.METAL);
+          if (k < n) {
+            mb.box(p[0] - 0.035, p[1] - 0.11, p[2] - 0.035, p[0] + 0.035, p[1] - 0.04, p[2] + 0.035, MAT.EMISSIVE_WARM);
+            if (k % 2 === 0) lights.push({ pos: { x: p[0], y: p[1] - 0.2, z: p[2] }, color: [1.0, 0.7, 0.42], intensity: 1.4, distance: 4.5, priority: 2, kind: 'tungsten' });
+          }
+          prev = p;
+        }
+      }
+    }
   }
 
   function exclude(t: Tower): boolean {
@@ -1052,7 +1082,10 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     const fx = doorE ? px - 0.112 : px + 0.1;
     mb.box(fx, y + 1.3, z0 + 0.15, fx + 0.012, y + 2.5, z0 + 2.0, MAT.EMISSIVE_MAGENTA, { skip: [doorE ? 'px' : 'nx'] });
     mb.box(doorE ? px + 0.1 : px - 0.112, y + 1.3, z0 + 0.15, (doorE ? px + 0.1 : px - 0.112) + 0.012, y + 2.5, z0 + 2.0, MAT.EMISSIVE_MAGENTA, { skip: [doorE ? 'nx' : 'px'] });
-    lights.push({ pos: { x: px + (doorE ? 0.8 : -0.8), y: y + 1.9, z: z0 + 1.1 }, color: [1.0, 0.2, 0.62], intensity: 3, distance: 10, priority: 4, kind: 'neon' });
+    // Two points along the 1.85 m panel so the props and deck around it take its colour.
+    for (const zz of [z0 + 0.6, z0 + 1.6]) {
+      lights.push({ pos: { x: px + (doorE ? 0.7 : -0.7), y: y + 1.9, z: zz }, color: [1.0, 0.2, 0.62], intensity: 6, distance: 10, priority: 4, kind: 'neon' });
+    }
   }
 
   // Lights deep in the bridge gap (work lamp at the bottom, a bare bulb half way up) so the drop reads.
