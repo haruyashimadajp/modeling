@@ -1,0 +1,121 @@
+# Handoff: Phases 1.5 and 2 → planning
+
+For the planning session: what was built, how it differs from PLAN.md, what later phases have to plan around, and
+which decisions need the owner. `PROGRESS.md` has the details and the per-round review logs; this file is the
+summary.
+
+Branch `ccr-10568e85-q1jczq`. three.js is pinned at 0.187.0. Commit at the time of writing: see the git log (the
+last commit is the doc update itself).
+
+## 1. Status
+
+REVIEW_STATUS_PLACEHOLDER
+
+Everything was verified only on software WebGPU (SwiftShader) in a 4-core container, mostly at the Low preset,
+with High rendered once per review round. **No performance number has been measured on real hardware.**
+
+## 2. Phase 1.5 results (owner decisions applied)
+
+- **Clustered lighting works and is the default.** r187's `ClusteredLighting` shades every generated light: 214
+  on seed 1 after the review light pass (224 on seed 2, 162 on seed 3). It handles the planar reflector's nested
+  render; the shadow-casting floodlight stays on the normal path. Spike numbers (software rendering, relative only,
+  145 lights at the time): Low compile 175 ms vs 330 ms for the 24-light pool, frame time about equal; High compile
+  167 ms vs 978 ms for the 64-light pool, frame time 2.9 s vs 5.7 s. Capacity is 512 lights at 128 per cluster.
+  The tile size scales with resolution, so light-index memory stays around 11 MB. A CPU simulation of the cluster
+  assignment gives peaks of 55-77 lights per cluster at 720p. The pool remains as `?lights=pool` and on WebGL2.
+- **Reversed-Z is back on.** The cause was r187's ReflectorNode oblique clip, which assumes standard depth.
+  `src/world/ReflectorNodeRZ.js` is a vendored copy with the clip rewritten (checked numerically: 200k visible
+  points all inside NDC [0,1]). Re-check it when three is upgraded. Fallback rule "no thin offset geometry" not
+  needed.
+- **Determinism**: `dhypot` added; `test:gen` runs an AST checker over src/gen (allowed Math members only, no
+  `**`, no aliasing or computed access, no eval/Function, external imports on an allow-list) on every run.
+- **Light pass** (review): neon signs emit several points 0.5-0.6 m off the wall, so the walls take their colour;
+  the flood water is an unlit mirror (no hidden-light glints); collapse lamps and floodlights were re-balanced.
+- **Direct-light roughness floor (0.35)** in the uber material: the point lights stand in for area sources, and
+  without the floor every hidden light made a sourceless pinpoint on glass and puddles. Mirror detail comes from
+  SSR, the planar reflector and the env map, which keep the real roughness. Phase 4 can replace this with proper
+  sphere/line-light lobes if signs need sharp highlights.
+
+## 3. Phase 2: what exists
+
+- Compute-baked texture arrays: 11 procedural layers (512 px Low, 1024 Medium/High, 2048 Photo), albedo+roughness and
+  normal+height+cavity, mipmapped. `?scene=textures` shows them.
+- Uber material: one material, per-vertex material ID → uniform table. Box mapping on axis-aligned faces, triplanar
+  blend on oblique surfaces only (deviation, see 4.1). Anti-repetition second sample + macro mask; aperiodic
+  puddle layout.
+- Weathering (grime, streaks from slab edges, rust, moss in dead zones), wetness from sky visibility, puddles with
+  animated ripples, POM at High (8 steps) / Photo (16).
+- Interior mapping on every facade window: rooms with a lamp model, curtains/blinds, silhouettes, lit fraction by
+  zone, broken / boarded / shuttered states. Ground floors read as shopfronts.
+- SSR (r187 SSRNode) for wet ground and glass, driven by a reflectivity MRT from the material; planar reflector on
+  the flood.
+- AO: (a) 3D AO + sky volume baked in the worker; (b) `surf.y` vertex channel multiplied in (Phase 3 modules write
+  it); (c) GTAO from a half-resolution pre-pass. All read through `src/materials/ao.ts`.
+- **Measured bake times** (headless, idle container, seed 1): material bake 2.0-2.1 s at Low and 3.6-3.7 s at High.
+  It runs on the GPU while the worker generates, so it adds **0.24-0.28 s (Low) / 1.5-1.7 s (High)** to load
+  time after generation (acceptance: ≤ 3 s). The AO volume adds 1.0-1.4 s inside generation (full generation
+  1.4-1.7 s).
+
+## 4. Deviations from PLAN.md (need acknowledgement)
+
+1. **Box mapping instead of full triplanar.** Almost all city faces are axis-aligned, where a 3-way blend costs 3x
+   the samples for no visible gain. Oblique fragments (rubble, tilted slabs, soffits) do get the true triplanar
+   blend, inside a branch.
+2. **GTAO also darkens the lit result (55 %, not on emitters)**, not only indirect light. At night almost all light
+   is direct from local emitters, so physically correct indirect-only AO was invisible (mean change < 0.4/255).
+   This costs a pre-pass (extra geometry pass, half resolution, trivial material): roughly 2x draw calls on the
+   GPU side. Phase 8 should measure it; options are a depth pre-pass that the main pass reuses, or GTAO from the main
+   pass's own depth/normal MRT applied one frame late.
+3. **Direct-light roughness floor** (section 2). A deliberate non-physical choice.
+4. **AO layer (b)** exists only as the hook (`surf.y`, multiplied into the volume). Per-variant baking belongs with
+   the Phase 3 module library; instanced modules will need an instance attribute feeding the same function.
+5. **POM applies to every material with a meaningful normal map** (not only ground/brick/tile), with a 3 cm relief
+   scaled by normal strength.
+6. **Vertex AO bake** now runs only for the WebGL2 fallback; the WebGPU path uses the volume.
+7. **Review renders are shared**: software WebGPU needs ~13 min per 64-frame view, so the protocol renders are
+   produced once from a clean export and both reviewers judge the same images (re-rendering extras if needed).
+   From Phase 2 on, one reviewer pair covered both the final Phase 1.5 round and Phase 2 round 1 on the same
+   commit (separate reports).
+
+## 5. Risks and open questions for upcoming phases
+
+1. **Shader cost on real GPUs is unknown.** The uber shader does 4-5 array samples + macro/puddle/streak samples
+   + AO volume + clustered light loop (up to ~60 lights per cluster) + interior mapping in a branch; POM adds 8-16.
+   It is the first thing to measure on the Mac (`?debug=1`, compare `?gtao=0`, `?ssr=0`, `?pom=0`).
+2. **Light count grows in Phase 4** (signage). Capacity is 512; ClusteredLighting truncates silently above that
+   (we warn). 128 per cluster is the other ceiling.
+3. **Facade ownership (Phase 3)**: windows are procedural in the material (from `fac` bay/floor coordinates), signs
+   are geometry. Phase 3 facade modules (frames, cages, AC units) must line up with the material's bay grid
+   (~1.2 m bays, 3 m floors) or replace the procedural windows; plan which.
+4. **Interior mapping is procedural per material**; if Phase 3 adds real window geometry, the room shader should
+   move to a glass material on those modules.
+5. **Headless review cost**: ~2 h per protocol render set. Budget review rounds accordingly.
+6. **ClusteredLighting tile size** is chosen at start-up from the internal resolution; a large window resize keeps
+   the old size until reload.
+
+## 6. Owner checks on a real Mac
+
+`npm install`, `npm run dev`, then:
+
+- `http://localhost:5173/?preset=medium&seed=1&view=entry&debug=1`: fps, GPU ms, draw calls with everything on.
+  Then add `&gtao=0`, `&ssr=0` to see what each costs.
+- `http://localhost:5173/?preset=high&seed=1&view=courtyard&debug=1`: High with POM, GTAO full res, SSR 0.75.
+  Add `&pom=0` to see POM's cost.
+- `http://localhost:5173/?preset=medium&seed=1&view=market`: materials at walking distance (walk with WASD after
+  clicking): wet paving, puddles with ripples, interior-mapped windows.
+- `http://localhost:5173/?preset=medium&seed=1&scene=textures`: the baked layers.
+- Load time: the stats overlay / console reports `generated in … ms` and `material bake … ms (waited … ms after
+  generation)`.
+
+## 7. Decisions requested
+
+DECISIONS_PLACEHOLDER
+
+## 8. Where things are
+
+- Materials: `src/materials/textures.ts` (bake), `uber.ts` (material, lighting model), `ao.ts` (AO abstraction),
+  `blockout.ts` (WebGL2 fallback palette). AO volume: `src/gen/aovolume.ts`. Post: `src/post/pipeline.ts` (SSR,
+  GTAO, TRAA, bloom, tone mapping). Lights: `src/lighting/clustered.ts`.
+- URL overrides: `?lights=pool`, `?gtao=0`, `?ssr=0`, `?pom=N`, `?refl=0`, `?debugao=1`, `?fwd=m` (move the
+  viewpoint forward), `?cam=x,y,z,yawDeg,pitchDeg[,fov]`, `?scene=textures`.
+- Shots: `docs/shots/phase-2/*.jpg` (seed 1, Low, 64 frames).
