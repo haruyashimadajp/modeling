@@ -231,6 +231,8 @@ export interface CityData {
   lights: Light[];
   heroLights: HeroLight[];
   backdrop: BackdropData;
+  /** PLAN §5.4 AO layer (a): coarse volume of (ao, sky), null if not baked. */
+  aoVolume: { origin: [number, number, number]; cell: number; dims: [number, number, number]; data: Uint8Array } | null;
   stats: Record<string, number>;
   /** FNV hash over all geometry and layout, for determinism checks. */
   hash: string;

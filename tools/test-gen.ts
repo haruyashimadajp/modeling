@@ -85,21 +85,13 @@ function jumpFuzz(city: CityData): string | null {
   return null;
 }
 
-/** Mean baked AO (0-255) on the up-facing deck of the route bridge: walkways must not read as trenches. */
+/** AO volume (0-255) just above the middle of the route bridge deck: walkways must not read as trenches. */
 function bridgeDeckAO(city: CityData): number {
   const b = city.circulation.walkways.find((w) => w.kind === 'bridge' && w.route)!;
-  let sum = 0;
-  let n = 0;
-  for (const c of city.chunks) {
-    for (let i = 0; i < c.position.length / 3; i++) {
-      const x = c.position[i * 3], y = c.position[i * 3 + 1], z = c.position[i * 3 + 2];
-      if (c.normal[i * 3 + 1] < 0.9 || Math.abs(y - b.y) > 0.01) continue;
-      if (x < b.rect.x0 || x > b.rect.x1 || z < b.rect.z0 || z > b.rect.z1) continue;
-      sum += c.surf[i * 4 + 1];
-      n++;
-    }
-  }
-  return n ? sum / n : 0;
+  const v = city.aoVolume!;
+  const x = (b.rect.x0 + b.rect.x1) / 2, y = b.y + 0.55, z = (b.rect.z0 + b.rect.z1) / 2;
+  const i = Math.floor((x - v.origin[0]) / v.cell), j = Math.floor((y - v.origin[1]) / v.cell), k = Math.floor((z - v.origin[2]) / v.cell);
+  return v.data[(i + j * v.dims[0] + k * v.dims[0] * v.dims[1]) * 2];
 }
 
 /** Walk-mode teleport to every viewpoint must land on ground near the stand height and stay there. */
@@ -199,10 +191,10 @@ let fail = 0;
 // One AO-on run: generation time budget (PLAN §5.1 target is < 15 s on an M1; this container is slower).
 {
   const t0 = Date.now();
-  const c = generateCity({ seed: seeds[0], backdropDensity: 1, ao: true });
+  const c = generateCity({ seed: seeds[0], backdropDensity: 1, ao: false });
   const ms = Date.now() - t0;
   const deck = bridgeDeckAO(c);
-  console.log(`AO-on generation seed ${seeds[0]}: ${ms} ms (ao ${c.stats.ms_ao} ms, ${c.stats.vertices} verts), aoHash ${c.aoHash}, bridge deck AO ${deck.toFixed(1)}`);
+  console.log(`full generation seed ${seeds[0]}: ${ms} ms (AO volume ${c.stats.ms_aovolume} ms, ${c.stats.vertices} verts), aoHash ${c.aoHash}, bridge deck AO ${deck.toFixed(1)}`);
   if (deck < 60) {
     console.log('FAIL bridge deck AO below 60/255 (invisible colliders occluding?)');
     fail++;
@@ -213,8 +205,8 @@ let fail = 0;
   }
 }
 for (const seed of seeds) {
-  const a = generateCity({ seed, backdropDensity: 1, ao: false });
-  const b = generateCity({ seed, backdropDensity: 1, ao: false });
+  const a = generateCity({ seed, backdropDensity: 1, ao: false, aoVolume: false });
+  const b = generateCity({ seed, backdropDensity: 1, ao: false, aoVolume: false });
   const problems: string[] = [];
   if (a.hash !== b.hash) problems.push(`non-deterministic: ${a.hash} vs ${b.hash}`);
   const names = new Set(a.viewpoints.map((v) => v.name));
@@ -239,7 +231,7 @@ for (const seed of seeds) {
   if (problems.length) fail++;
 }
 // Different seeds must give different cities.
-const h = new Set(seeds.map((s) => generateCity({ seed: s, backdropDensity: 1, ao: false }).hash));
+const h = new Set(seeds.map((s) => generateCity({ seed: s, backdropDensity: 1, ao: false, aoVolume: false }).hash));
 if (h.size !== seeds.length) {
   console.log('FAIL distinct seeds produced identical hashes');
   fail++;

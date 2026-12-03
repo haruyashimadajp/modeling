@@ -2,10 +2,11 @@
 // functions, so the source can change (per-vertex bake now; the coarse 3D AO/sky volume and per-module AO next)
 // without touching the weathering code.
 
+import * as THREE from 'three/webgpu';
 import * as TSL from 'three/tsl';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-const { attribute, float } = TSL as any;
+const { attribute, float, texture3D, positionWorld, normalWorld, vec3, clamp, smoothstep, max } = TSL as any;
 
 export interface AOSample {
   /** Ambient occlusion for indirect light (0 = occluded .. 1 = open). Includes the large-scale sky term. */
@@ -25,4 +26,31 @@ export function sampleAO(): AOSample {
   if (override) return override();
   const surf = attribute('surf', 'vec4');
   return { ambient: surf.y, sky: surf.w.mul(float(1)) };
+}
+
+/**
+ * Switch materials to AO layer (a), the coarse (ao, sky) volume baked in the worker. Sampled half a metre out along
+ * the normal so a wall reads the air in front of it, not the voxels it is made of. Large-scale only: contact
+ * darkening comes from GTAO in the post chain (layer c), module detail from per-variant AO (layer b, Phase 3).
+ */
+export function useAOVolume(v: { origin: [number, number, number]; cell: number; dims: [number, number, number]; data: Uint8Array }): void {
+  const [nx, ny, nz] = v.dims;
+  const tex = new THREE.Data3DTexture(v.data, nx, ny, nz);
+  tex.format = THREE.RGFormat;
+  tex.type = THREE.UnsignedByteType;
+  tex.minFilter = tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = tex.wrapT = tex.wrapR = THREE.ClampToEdgeWrapping;
+  tex.unpackAlignment = 1;
+  tex.needsUpdate = true;
+  const origin = vec3(...v.origin);
+  const size = vec3(nx * v.cell, ny * v.cell, nz * v.cell);
+  setAOSource(() => {
+    const p = positionWorld.add(normalWorld.mul(0.55));
+    const s = texture3D(tex, clamp(p.sub(origin).div(size), 0, 1));
+    // Above the volume everything is open.
+    const above = smoothstep(origin.y.add(size.y).sub(2), origin.y.add(size.y), positionWorld.y);
+    const ao = max(s.r, above);
+    const sky = max(s.g, above);
+    return { ambient: ao.mul(ao).mul(float(0.25).add(sky.mul(0.75))), sky };
+  });
 }

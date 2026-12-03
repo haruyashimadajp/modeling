@@ -11,12 +11,16 @@ import { MeshBuilder, ColliderBuilder } from './builder';
 import { buildBlockout } from './blockout';
 import { buildColliderBVH, bakeAO } from './ao';
 import { checkRoute } from './colliders';
+import { bakeAOVolume } from './aovolume';
 import { generateBackdrop } from './backdrop';
 
 export interface GenOptions {
   seed: number;
   backdropDensity: number;
+  /** Per-vertex BVH AO bake (legacy; the AO volume replaces it). */
   ao: boolean;
+  /** Coarse 3D AO / sky-visibility volume (PLAN §5.4 layer a). Default true. */
+  aoVolume?: boolean;
 }
 
 export type Progress = (fraction: number, label: string) => void;
@@ -60,6 +64,12 @@ export function generateCity(opts: GenOptions, progress: Progress = () => undefi
   const bvh = buildColliderBVH(collider);
   const issues = checkRoute(circulation.route, bvh);
   lap('colliders');
+  let aoVolume = null;
+  if (opts.aoVolume !== false) {
+    progress(0.35, 'ao volume');
+    aoVolume = bakeAOVolume(occluders);
+    lap('aovolume');
+  }
   if (opts.ao) {
     progress(0.35, 'ambient occlusion');
     // AO is baked against visible occluders only (not invisible rail/parapet extensions or boundaries).
@@ -74,6 +84,7 @@ export function generateCity(opts: GenOptions, progress: Progress = () => undefi
   // CJS build (Node), so AO is not part of the structural determinism contract.
   let h = 0x811c9dc5;
   let hAo = 0x811c9dc5;
+  if (aoVolume) hAo = fnv(hAo, aoVolume.data);
   // Positions quantised to 0.1 mm (see above).
   const q = (a: Float32Array, s: number) => {
     const o = new Int32Array(a.length);
@@ -126,6 +137,7 @@ export function generateCity(opts: GenOptions, progress: Progress = () => undefi
     lights: lights as Light[],
     heroLights,
     backdrop,
+    aoVolume,
     stats: {
       towers: layout.towers.filter((t) => t.role !== 'annex').length,
       annexes: layout.towers.filter((t) => t.role === 'annex').length,

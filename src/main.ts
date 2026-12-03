@@ -8,6 +8,7 @@ import { buildTestScene } from './core/testScene';
 import { buildTextureScene } from './core/textureScene';
 import { bakeMaterialTextures, LAYER_COUNT, type MaterialTextures } from './materials/textures';
 import { uniform } from 'three/tsl';
+import { useAOVolume } from './materials/ao';
 import { setProgress, finishLoading, failLoading } from './ui/loading';
 import { Clock } from './core/loop';
 import { LANDMARKS } from './core/params';
@@ -39,7 +40,7 @@ async function buildCity(
   renderer: THREE.WebGPURenderer,
 ): Promise<Content & { city: CityData; bakeMs?: number }> {
   const t0 = performance.now();
-  const city = await generateInWorker({ seed: params.seed, backdropDensity: preset.backdropDensity, ao: true }, (f, label) =>
+  const city = await generateInWorker({ seed: params.seed, backdropDensity: preset.backdropDensity, ao: params.webgl }, (f, label) =>
     setProgress(0.05 + f * 0.85, `generating: ${label}`),
   );
   setProgress(0.92, 'building scene');
@@ -52,6 +53,8 @@ async function buildCity(
     tex = await bakeMaterialTextures(renderer, preset.materialRes, Number(new URLSearchParams(location.search).get('aniso') ?? 8));
     console.info(`material bake ${tex.bakeMs} ms at ${tex.size}px x ${LAYER_COUNT} layers`);
   }
+  // AO layer (a): materials read occlusion / rain exposure from the baked volume (through src/materials/ao.ts).
+  if (city.aoVolume && !params.webgl) useAOVolume(city.aoVolume);
   const simTime = uniform(0);
   const cs = buildCityScene(city, preset.planarReflection, tex, simTime);
   scene.add(cs.group);

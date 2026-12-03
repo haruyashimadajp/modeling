@@ -5,4 +5,4 @@ import { PRESETS } from '../src/core/presets';
 const seed = Number(process.argv[2] ?? 1);
 const preset = (process.argv[3] ?? 'low') as keyof typeof PRESETS;
 const density = PRESETS[preset]?.backdropDensity ?? 1;
-console.log(generateCity({ seed, backdropDensity: density, ao: false }).hash);
+console.log(generateCity({ seed, backdropDensity: density, ao: false, aoVolume: false }).hash);
