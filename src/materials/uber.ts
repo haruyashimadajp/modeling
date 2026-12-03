@@ -18,7 +18,7 @@ type N = any;
 const {
   Fn, attribute, uniformArray, texture, vec2, vec3, vec4, float, int, uint, hash, mix, smoothstep, fract,
   floor, abs, max, min, clamp, sin, dot, normalize, sqrt, cross, select, length, pow, exp, positionWorld, normalWorld,
-  cameraPosition, cameraViewMatrix, If, mrt, output, bool,
+  cameraPosition, cameraViewMatrix, If, mrt, output, bool, dFdx, dFdy,
 } = TSL as any;
 const TAU_ = 6.283185307179586;
 
@@ -27,6 +27,8 @@ const TAU_ = 6.283185307179586;
  * (sign faces, tubes, shop interiors) that are often hidden or off-surface; on glass (0.05) and puddles (0.025)
  * GGX turned each into a sourceless pinpoint. Mirror detail comes from SSR, the planar reflector and the env map,
  * which keep the material's real roughness. (A cheap stand-in for Karis' sphere-light lobe widening.)
+ * direct() is a reduced copy of three r187's PhysicalLightingModel.direct (no sheen/clearcoat/iridescence/
+ * anisotropy/retroreflection, which MeshStandardNodeMaterial never enables): re-check on a three upgrade.
  */
 const DIRECT_MIN_ROUGHNESS = 0.35;
 
@@ -152,6 +154,10 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   const B: N = cross(Nax, T);
   const uvW: N = vec2(dot(pw, T), dot(pw, B)); // metres in the face plane
   let uv1: N = uvW.div(rowA.y);
+  // Explicit gradients from the un-parallaxed coordinates, taken in uniform control flow: POM picks its hit uv per
+  // pixel (derivatives jump at occlusion edges) and the triplanar fetches sit inside a branch.
+  const gX: N = dFdx(uv1);
+  const gY: N = dFdy(uv1);
   const steps = o.pomSteps ?? 0;
   if (steps > 0) {
     // Parallax occlusion mapping on the detail height (b): linear search into a 3 cm relief (scaled by the
@@ -167,7 +173,7 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
     for (let i = 1; i <= steps; i++) {
       const d = i / steps;
       const uvi: N = uv1.sub(dir.mul(d));
-      const sd: N = float(1).sub(texture(DET, uvi).depth(layer).b); // surface depth 0..1
+      const sd: N = float(1).sub(texture(DET, uvi).depth(layer).grad(gX, gY).b); // surface depth 0..1
       const diff: N = float(d).sub(sd);
       const hitNow: N = done.not().and(diff.greaterThanEqual(0));
       // Secant between the previous (above) and current (below) sample.
@@ -184,8 +190,8 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   const macro: N = texture(ALB, uvW.div(24)).depth(int(LAYER.MACRO));
   const uv2: N = uv1.mul(0.413).add(vec2(0.31, 0.17)).add(vec2(uv1.y.mul(0.07), 0));
   const wRep: N = smoothstep(0.35, 0.68, macro.r).mul(0.55);
-  const A0: N = mix(texture(ALB, uv1).depth(layer), texture(ALB, uv2).depth(layer), wRep);
-  const D0: N = mix(texture(DET, uv1).depth(layer), texture(DET, uv2).depth(layer), wRep);
+  const A0: N = mix(texture(ALB, uv1).depth(layer).grad(gX, gY), texture(ALB, uv2).depth(layer).grad(gX.mul(0.413), gY.mul(0.413)), wRep);
+  const D0: N = mix(texture(DET, uv1).depth(layer).grad(gX, gY), texture(DET, uv2).depth(layer).grad(gX.mul(0.413), gY.mul(0.413)), wRep);
   // Triplanar blend where the surface is oblique (rubble, tilted slabs, stair soffits): the box mapping above
   // covers axis-aligned faces (almost all of the city) with one projection; oblique fragments blend all three.
   // Detail normals are blended in world space and re-expressed in the dominant frame (T, B) used downstream.
@@ -195,19 +201,22 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   const uvX: N = vec2(pw.z.mul(sx.negate()), pw.y).div(rowA.y); // T (0,0,-sx), B (0,1,0)
   const uvY: N = vec2(pw.x, pw.z.mul(sy.negate())).div(rowA.y); // T (1,0,0),   B (0,0,-sy)
   const uvZ: N = vec2(pw.x.mul(sz), pw.y).div(rowA.y); //          T (sz,0,0),  B (0,1,0)
+  const gXx: N = dFdx(uvX), gXy: N = dFdy(uvX), gYx: N = dFdx(uvY), gYy: N = dFdy(uvY), gZx: N = dFdx(uvZ), gZy: N = dFdy(uvZ);
+  const tA = (uv: N, gx: N, gy: N): N => texture(ALB, uv).depth(layer).grad(gx, gy);
+  const tD = (uv: N, gx: N, gy: N): N => texture(DET, uv).depth(layer).grad(gx, gy);
   const A: N = Fn(() => {
     const r: N = A0.toVar();
     If(oblique, () => {
-      r.assign(texture(ALB, uvX).depth(layer).mul(w3.x).add(texture(ALB, uvY).depth(layer).mul(w3.y)).add(texture(ALB, uvZ).depth(layer).mul(w3.z)));
+      r.assign(tA(uvX, gXx, gXy).mul(w3.x).add(tA(uvY, gYx, gYy).mul(w3.y)).add(tA(uvZ, gZx, gZy).mul(w3.z)));
     });
     return r;
   })();
   const D: N = Fn(() => {
     const r: N = D0.toVar();
     If(oblique, () => {
-      const dx: N = texture(DET, uvX).depth(layer);
-      const dy: N = texture(DET, uvY).depth(layer);
-      const dz: N = texture(DET, uvZ).depth(layer);
+      const dx: N = tD(uvX, gXx, gXy);
+      const dy: N = tD(uvY, gYx, gYy);
+      const dz: N = tD(uvZ, gZx, gZy);
       const px: N = vec3(0, 0, sx.negate()).mul(dx.r.mul(2).sub(1)).add(vec3(0, 1, 0).mul(dx.g.mul(2).sub(1)));
       const py: N = vec3(1, 0, 0).mul(dy.r.mul(2).sub(1)).add(vec3(0, 0, sy.negate()).mul(dy.g.mul(2).sub(1)));
       const pz: N = vec3(sz, 0, 0).mul(dz.r.mul(2).sub(1)).add(vec3(0, 1, 0).mul(dz.g.mul(2).sub(1)));

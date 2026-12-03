@@ -123,7 +123,7 @@ export const PHOTO: Preset = {
   maxLights: 64, // pool fallback only, see High
   shadowMapSize: 4096,
   planarReflection: 1,
-  materialRes: 2048,
+  materialRes: 1024, // 2048 = ~490 MB resident for the two arrays; Phase 7 decides (see HANDOFF-phase-2)
   gtaoScale: 1,
   pomSteps: 16,
 };

@@ -9,7 +9,12 @@ import {
 	Node, TextureNode, NodeUpdateType, HalfFloatType, LinearMipMapLinearFilter, WebGPUCoordinateSystem,
 	Plane, Object3D, Vector2, Vector3, Vector4, Matrix4, RenderTarget, DepthTexture, warnOnce,
 } from 'three/webgpu';
-import { screenUV } from 'three/tsl';
+import { screenUV, context } from 'three/tsl';
+
+// Change 2: the nested render runs under its own (empty) context node. Otherwise it inherits the outer pass's
+// context (e.g. a screen-space AO context) and, because contextNode.id is part of the render object's cache key,
+// a material that switches its MRT per pass could share the main pass's program. Search for "CONTEXT".
+const _reflectorContext = /*@__PURE__*/ context();
 
 const _reflectorPlane = new Plane();
 const _normal = new Vector3();
@@ -591,7 +596,9 @@ class ReflectorBaseNode extends Node {
 		const currentRenderTarget = renderer.getRenderTarget();
 		const currentMRT = renderer.getMRT();
 		const currentAutoClear = renderer.autoClear;
+		const currentContextNode = renderer.contextNode; // CONTEXT
 
+		renderer.contextNode = _reflectorContext;
 		renderer.setMRT( null );
 		renderer.setRenderTarget( renderTarget );
 		renderer.autoClear = true;
@@ -619,6 +626,7 @@ class ReflectorBaseNode extends Node {
 		renderer.setMRT( currentMRT );
 		renderer.setRenderTarget( currentRenderTarget );
 		renderer.autoClear = currentAutoClear;
+		renderer.contextNode = currentContextNode; // CONTEXT
 
 		material.visible = true;
 

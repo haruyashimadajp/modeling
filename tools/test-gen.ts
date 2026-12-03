@@ -188,13 +188,20 @@ let fail = 0;
     fail++;
   } else console.log('forbidden-Math check: clean');
 }
-// One AO-on run: generation time budget (PLAN §5.1 target is < 15 s on an M1; this container is slower).
+// Full generation (with the AO volume): time budget (PLAN §5.1 target is < 15 s on an M1; this container is slower).
 {
   const t0 = Date.now();
   const c = generateCity({ seed: seeds[0], backdropDensity: 1, ao: false });
   const ms = Date.now() - t0;
   const deck = bridgeDeckAO(c);
   console.log(`full generation seed ${seeds[0]}: ${ms} ms (AO volume ${c.stats.ms_aovolume} ms, ${c.stats.vertices} verts), aoHash ${c.aoHash}, bridge deck AO ${deck.toFixed(1)}`);
+  // The AO volume is pure arithmetic + dmath, so it is part of the determinism contract (unlike the legacy
+  // per-vertex BVH bake): a second run must give the same aoHash (shoot.mjs also compares it with the browser).
+  const c2 = generateCity({ seed: seeds[0], backdropDensity: 1, ao: false });
+  if (c2.aoHash !== c.aoHash) {
+    console.log(`FAIL AO volume not deterministic: aoHash ${c.aoHash} != ${c2.aoHash}`);
+    fail++;
+  }
   if (deck < 60) {
     console.log('FAIL bridge deck AO below 60/255 (invisible colliders occluding?)');
     fail++;

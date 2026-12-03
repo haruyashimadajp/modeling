@@ -106,17 +106,19 @@ async function analyse(browser, png, maxBytes) {
   }
 }
 
-// The browser worker must produce the same city as Node (structural hash; AO is excluded from it).
+// The browser worker must produce the same city as Node: structural hash, and on WebGPU the AO-volume hash too
+// (the WebGL2 fallback bakes legacy per-vertex AO instead, which differs by +-1 LSB between BVH builds).
 let expectedHash = null;
+let expectedAoHash = null;
 if (args.scene !== 'test' && args.scene !== 'textures' && !args.nohash) {
   const { spawnSync } = await import('node:child_process');
   const r = spawnSync('npx', ['tsx', 'tools/gen-hash.ts', String(seed), preset], { cwd: root, encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1' } });
-  expectedHash = (r.stdout || '').trim().split('\n').pop() || null;
+  [expectedHash, expectedAoHash] = ((r.stdout || '').trim().split('\n').pop() || '').split(' ');
   if (!expectedHash || !/^[0-9a-f]{8}$/.test(expectedHash)) {
     console.error(`could not compute the Node hash (pass --nohash to skip):\n${r.stderr}`);
     process.exit(1);
   }
-  console.log(`node hash for seed ${seed} (${preset}): ${expectedHash}`);
+  console.log(`node hash for seed ${seed} (${preset}): ${expectedHash} (AO volume ${expectedAoHash})`);
 }
 
 let server = null;
@@ -175,6 +177,9 @@ try {
       if (expectedHash && !state.info?.hash) throw new Error('page reported no city hash');
       if (expectedHash && state.info.hash !== expectedHash) {
         throw new Error(`determinism: browser hash ${state.info.hash} != node hash ${expectedHash}`);
+      }
+      if (expectedAoHash && !args.webgl && state.info?.aoHash && state.info.aoHash !== expectedAoHash) {
+        throw new Error(`determinism: browser AO-volume hash ${state.info.aoHash} != node ${expectedAoHash}`);
       }
       const png = resolve(pngDir, `${tag}.png`);
       const buf = await page.screenshot({ path: png, type: 'png' });

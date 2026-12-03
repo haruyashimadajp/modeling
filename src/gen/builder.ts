@@ -16,7 +16,14 @@ class Acc {
   surf: number[] = [];
   fac: number[] = [];
   idx: number[] = [];
-  constructor(public cx: number, public cy: number, public cz: number) {}
+  cx: number;
+  cy: number;
+  cz: number;
+  constructor(cx: number, cy: number, cz: number) {
+    this.cx = cx;
+    this.cy = cy;
+    this.cz = cz;
+  }
 }
 
 export interface FaceOpts {
@@ -33,7 +40,10 @@ export class MeshBuilder {
   private chunks = new Map<string, Acc>();
   quads = 0;
 
-  constructor(private aliveAt: (x: number, y: number, z: number) => number) {}
+  private aliveAt: (x: number, y: number, z: number) => number;
+  constructor(aliveAt: (x: number, y: number, z: number) => number) {
+    this.aliveAt = aliveAt;
+  }
 
   private acc(x: number, y: number, z: number): Acc {
     // Everything well outside the footprint (outer ground) goes into one 'far' chunk.

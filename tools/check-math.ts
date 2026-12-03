@@ -31,6 +31,8 @@ function toJS(file: string, src: string): string {
     process.emitWarning = () => {}; // "stripTypeScriptTypes is experimental"
     return stripTypeScriptTypes(src, { mode: 'strip' });
   } catch {
+    // e.g. enums / namespaces (not erasable): esbuild handles them, but line numbers then refer to its output.
+    console.warn(`check-math: ${file}: type stripping fell back to esbuild; reported line numbers are approximate`);
     return transformSync(src, { loader: 'ts', format: 'esm', target: 'es2022' }).code;
   } finally {
     process.emitWarning = emit;
@@ -66,12 +68,32 @@ export function checkMath(genDir: string): string[] {
           if (!allow?.has(name)) bad.push(`${where(node)} import ${name} from '${from}' (not on IMPORT_ALLOW)`);
         }
       },
+      // Re-exports from outside src/gen (export { X } from 'three', export * from 'three') follow the import rule.
+      ExportNamedDeclaration(node: any) {
+        if (!node.source || node.source.value.startsWith('.')) return;
+        const allow = IMPORT_ALLOW[node.source.value];
+        for (const sp of node.specifiers) {
+          const name = sp.local.name ?? sp.local.value;
+          if (!allow?.has(name)) bad.push(`${where(node)} re-export ${name} from '${node.source.value}' (not on IMPORT_ALLOW)`);
+        }
+      },
+      ExportAllDeclaration(node: any) {
+        if (!node.source.value.startsWith('.')) bad.push(`${where(node)} export * from '${node.source.value}'`);
+      },
       ImportExpression(node: any) {
         bad.push(`${where(node)} dynamic import`);
       },
       Identifier(node: any, _state: unknown, anc: any[]) {
         if (node.name === 'eval' || node.name === 'Function') {
           bad.push(`${where(node)} ${node.name}`);
+          return;
+        }
+        // Global objects may only be used as `globalThis.foo` (non-computed): aliasing them (const g = globalThis)
+        // would let a computed key reach Math.
+        if (['globalThis', 'window', 'self', 'global'].includes(node.name)) {
+          const parent = anc[anc.length - 2];
+          const ok = parent?.type === 'MemberExpression' && parent.object === node && !parent.computed;
+          if (!ok) bad.push(`${where(node)} ${node.name} used as a value`);
           return;
         }
         if (node.name !== 'Math' && node.name !== 'Reflect') return;

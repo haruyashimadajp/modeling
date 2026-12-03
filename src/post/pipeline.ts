@@ -11,7 +11,7 @@ import * as THREE from 'three/webgpu';
 import {
   mrt, output, pass, velocity, renderOutput, screenCoordinate, frameId, hash, vec3, vec4, float, uniform,
   Fn, min, max, mix, select, smoothstep, luminance, uint, normalView, packNormalToRGB, unpackRGBToNormal, sample,
-  builtinAOContext, screenUV,
+  screenUV,
 } from 'three/tsl';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { ssr } from 'three/addons/tsl/display/SSRNode.js';
@@ -159,49 +159,45 @@ export function createPostPipeline(
     let gtaoTex: any = null;
     currentPass = scenePass;
     owned.push(scenePass);
-    if (o.gtao > 0) {
-      // AO layer (c): GTAO from a cheap depth + view-normal pre-pass (override material, reduced resolution),
-      // applied to every opaque material's indirect light through the built-in AO context (multiplies the
-      // material's own aoNode, which carries layers (a)/(b) via src/materials/ao.ts). TRAA accumulates its noise.
-      const pre = pass(scene, camera);
-      const preMat = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
-      pre.overrideMaterial = preMat;
-      pre.setMRT(mrt({ output: normalView }));
-      pre.setResolutionScale(o.gtao);
-      pre.transparent = false;
-      pre.lighting = new THREE.Lighting();
-      owned.push(pre, preMat);
-      const a = gtao(pre.getTextureNode('depth'), pre.getTextureNode(), camera);
-      a.resolutionScale = 1; // already at the pre-pass resolution
-      a.radius.value = 1.0;
-      a.thickness.value = 1.0;
-      a.samples.value = 12;
-      owned.push(a);
-      const aoTex = a.getTextureNode();
-      gtaoTex = aoTex;
-      scenePass.contextNode = builtinAOContext(mix(float(1), aoTex.sample(screenUV).r, 0.85));
-    }
     // MRT: colour, velocity (TRAA), and for SSR a view normal + (reflectivity, roughness) pair. Materials that
     // want SSR (the uber material) override `refl` through their own mrtNode; everything else reflects nothing.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const outputs: Record<string, any> = { output };
     if (o.taa) outputs.velocity = velocity;
-    // refl = (SSR reflectivity, roughness, GTAO weight on the lit result); materials without an override
-    // reflect nothing and take full AO.
-    if (o.ssr > 0) outputs.normal = packNormalToRGB(normalView);
-    if (o.ssr > 0 || o.gtao > 0) outputs.refl = vec3(0, 1, 1);
-    if (o.taa || o.ssr > 0 || o.gtao > 0) scenePass.setMRT(mrt(outputs));
-    if (o.ssr > 0) scenePass.getTexture('normal').type = THREE.UnsignedByteType;
-    if (o.ssr > 0 || o.gtao > 0) scenePass.getTexture('refl').type = THREE.UnsignedByteType;
+    // refl = (SSR reflectivity, roughness, GTAO weight on the lit result). Materials without an override (the
+    // unlit flood mirror, sky, backdrop) reflect nothing and take no AO; the uber material opts in.
+    const needN = o.ssr > 0 || o.gtao > 0;
+    if (needN) {
+      outputs.normal = packNormalToRGB(normalView);
+      outputs.refl = vec3(0, 1, 0);
+    }
+    if (o.taa || needN) scenePass.setMRT(mrt(outputs));
+    if (needN) {
+      scenePass.getTexture('normal').type = THREE.UnsignedByteType;
+      scenePass.getTexture('refl').type = THREE.UnsignedByteType;
+    }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let color: any = scenePass.getTextureNode('output');
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let ssrRGB: any = null;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const nrm: any = needN ? sample((uvN: any) => unpackRGBToNormal(scenePass.getTextureNode('normal').sample(uvN).rgb)) : null;
+    if (o.gtao > 0) {
+      // AO layer (c): GTAO (r187 GTAONode) from the scene pass's own depth + view-normal MRT, at o.gtao resolution
+      // (GTAONode sizes its target from the drawing buffer x resolutionScale). Applied in post to the lit result,
+      // weighted by refl.b (0 on emitters and non-uber materials): at night nearly all light is direct from local
+      // emitters, so indirect-only AO was invisible, and this avoids a second geometry pass. TRAA accumulates the
+      // noise and softens the half-resolution edges.
+      const a = gtao(scenePass.getTextureNode('depth'), nrm, camera);
+      a.resolutionScale = o.gtao;
+      a.radius.value = 1.0;
+      a.thickness.value = 1.0;
+      a.samples.value = 12;
+      owned.push(a);
+      gtaoTex = a.getTextureNode();
+    }
     if (o.ssr > 0) {
       const refl = scenePass.getTextureNode('refl');
-      const nTex = scenePass.getTextureNode('normal');
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const nrm = sample((uvN: any) => unpackRGBToNormal(nTex.sample(uvN).rgb));
       const s = ssr(color, scenePass.getTextureNode('depth'), nrm, {
         metalnessNode: refl.r,
         roughnessNode: refl.g,
@@ -215,9 +211,7 @@ export function createPostPipeline(
       ssrRGB = s.rgb;
     }
     if (gtaoTex) {
-      // Night light is mostly local emitters, so occluding only indirect light (above) barely shows. Also darken
-      // the lit result partially (contact grounding), except on emitters (refl.b).
-      const w = scenePass.getTextureNode('refl').b.mul(0.55);
+      const w = scenePass.getTextureNode('refl').b.mul(0.65);
       color = vec4(color.rgb.mul(mix(float(1), gtaoTex.sample(screenUV).r, w)), color.a);
     }
     if (ssrRGB) color = color.add(ssrRGB);

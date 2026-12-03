@@ -357,7 +357,7 @@ level with neighbouring facades and lamp pools ~4.8:1 against slabs, Low reflect
   mosaic, painted metal, rust, corrugated, rubble, tarp, macro) baked at load by TSL compute into two
   StorageArrayTextures with mipmaps: albedo (rgb = sqrt albedo, a = roughness) and detail (rg normal, b height,
   a cavity). Periodic gradient noise / fbm / Worley written in TSL (r187's noise isn't tileable). 512 px at Low,
-  1024 Medium/High, 2048 Photo. `?scene=textures` shows the arrays.
+  1024 Medium/High/Photo (2048 for Photo would be ~490 MB resident; Phase 7 decides). `?scene=textures` shows the arrays.
 - **Uber material** (`src/materials/uber.ts`): one MeshStandardNodeMaterial for all city geometry, material ID per
   vertex (`surf.x`) into a uniform table (layer, tile size, roughness, normal strength, tint, porosity, emissive,
   metalness). Box (dominant-axis) mapping on axis-aligned faces; true triplanar blend (world-space detail normals)
@@ -381,9 +381,9 @@ level with neighbouring facades and lamp pools ~4.8:1 against slabs, Low reflect
 - **AO, three layers (PLAN §5.4)**: (a) coarse 3D AO + sky-visibility volume (1 m cells over the footprint, 0.5 m
   occupancy, 16 AO + 10 sky rays per cell) baked in the worker; (b) per-module-variant AO enters through the
   `surf.y` vertex channel (structure leaves it at 1; Phase 3 modules write it) and multiplies (a); (c) GTAO (r187
-  GTAONode) from a half-resolution depth/normal pre-pass with a cheap override material, applied to indirect light
-  via `builtinAOContext` and, at 55 %, to the lit result except on emitters (night light is mostly local emitters,
-  so indirect-only AO was invisible). `?gtao=0`, `?debugao=1`.
+  GTAONode) at half resolution from the scene pass's own depth + normal MRT, applied in post to the lit result at
+  65 % with a per-pixel weight from the material (0 on emitters and non-uber surfaces): night light is mostly local
+  emitters, so indirect-only AO was invisible. `?gtao=0`, `?debugao=1`.
 - **Direct-light roughness floor** (0.35) in the uber material's lighting model: point lights stand in for area
   sources and otherwise became sourceless pinpoints on glass/puddles (review finding).
 
@@ -392,9 +392,45 @@ level with neighbouring facades and lamp pools ~4.8:1 against slabs, Low reflect
   generates, so the load time it adds after generation is **0.24-0.28 s at Low, 1.5-1.7 s at High** (acceptance:
   <= 3 s). 3 runs Low, 2 High, idle machine.
 - AO volume bake (worker, part of generation): 1.0-1.4 s; full generation 1.4-1.7 s (Node: 1.5-1.8 s).
-- Lights: 214 on seed 1 (224 / 162 on seeds 2 / 3).
+- Lights: 281 on seed 1 (275 / 212 on seeds 2 / 3) after the Phase 1.5 review light passes (214 after round 1).
 - Frame cost here is dominated by software rasterisation of the uber shader (~12 s per 1280x720 frame at Low,
   4x less at half resolution) and is meaningless for real GPUs.
+
+### Review round 3 (Phase 1.5, final) and Phase 2 review round 1
+One fresh reviewer pair on commit 3acc858 covered both scopes with separate reports (shared protocol renders).
+
+Engineer (B), Phase 1.5 part: 0 critical, 0 major, minors. Verified CityLightingModel matches r187's
+PhysicalLightingModel.direct for a Standard material (applies to clustered and default light paths and the
+reflector), lighting created after init/setSize is safe, tile sizes 32/48/64 at 720/1080/1440 lines.
+- [B min] check-math bypasses: re-exports from three, aliasing `globalThis` -> re-exports follow the import rule,
+  `export *` from outside src/gen rejected, global objects only usable as `globalThis.foo`. The esbuild fallback
+  now warns (and builder.ts no longer uses parameter properties, so every src/gen file strips natively).
+- [B min] CityLightingModel will drift on upgrade -> "re-check on a three upgrade" note.
+- [B min] Stale docs (light counts, AO known issue, README) -> fixed. Capacity warning now counts the non-shadow
+  hero spot.
+
+Engineer (B), Phase 2 part: 0 critical, 2 major, 10 minor.
+- [B maj] GTAO ran at full resolution (GTAONode sizes from the drawing buffer x resolutionScale, not its input)
+  -> GTAO now reads the scene pass's own depth + normal MRT at `resolutionScale = o.gtao`, which also removes the
+  depth/normal pre-pass (one geometry pass fewer: draws at the market 186 -> 127). Applied in post at 65 % on the
+  lit result, weighted per pixel by the material (finding 6).
+- [B maj] Texture-array memory (High ~123 MB + ~92 MB bake scratch; Photo ~492 + ~369 MB) -> the bake uses one
+  single-layer scratch reused per layer (8 MB at 1024 px); Photo capped at 1024 px until Phase 7 decides.
+- [B min] Load-time acceptance borderline at High if the AO volume counts -> PROGRESS/HANDOFF state both numbers
+  and the overlap assumption.
+- [B min] UberMaterial's per-pass MRT switch could share a program between the main pass and the reflector ->
+  the vendored reflector renders under its own context node (contextNode.id is part of the render-object key),
+  which also stops it inheriting the outer pass's context.
+- [B min] Non-uber materials (unlit flood mirror, sky, backdrop) took the default GTAO weight -> default 0; the
+  uber material opts in (0 on emitters).
+- [B min] Implicit derivatives inside the triplanar branch and across POM hit edges -> explicit gradients
+  (`.grad()`) from the un-parallaxed coordinates for the base, anti-repetition, POM and triplanar fetches.
+- [B min] AO volume determinism untested -> test:gen compares aoHash across two runs; shoot.mjs compares the
+  browser's AO-volume hash with Node's (match on seed 1: cffb9373).
+- [B min, documented] sqrt-space albedo filtering slightly darkens distant surfaces (accepted); WebGL fallback
+  material reads `surf.y` directly (fallback only); thin kitbash must stay out of the AO occluders (known issue);
+  SSGINode not evaluated (known issue). POM in the reflector pass left on (the reflector renders at reduced
+  resolution; revisit with Phase 8 profiling).
 
 ## Decisions
 
@@ -440,9 +476,12 @@ level with neighbouring facades and lamp pools ~4.8:1 against slabs, Low reflect
   Use it instead of forking TRAA (audit A2).
 - The velocity MRT attachment inherits RGBA16F (8 B/px for 2 channels); try RG16F when tuning bandwidth (Phase 8).
 - Per-pass GPU timings are not broken out yet (Phase 8).
-- AO bake cost is linear in vertices (12 rays/vertex, ~5-7 s for 200k vertices on CPU). Decided design (PLAN §5.4):
-  coarse 3D AO/sky volume + per-module-variant AO + GTAO, read through one material abstraction. Must be in place
-  before Phase 3.
+- (Resolved in Phase 2) AO: the three layers exist (volume, `surf.y` module hook, GTAO); the per-vertex BVH bake
+  only runs for the WebGL2 fallback. Keep thin kitbash (cables, rails) out of the AO-volume occluders in Phase 3:
+  the max-pooled 1.5 m sky grid would over-occlude.
+- GTAO is upsampled bilinearly from half resolution (TRAA softens the edges); r187's `depthAwareBlend` targets
+  additive effects, not a multiplicative AO term. Revisit if halos show on real hardware.
+- r187's `SSGINode` (PLAN §5.8, High/Photo) also produces AO; not evaluated yet (Phase 4/8).
 - TRAA: the flood water's velocity describes the surface, not the reflected content, so reflections can ghost
   under fast camera motion. Revisit with SSR/ripples (Phase 2/4).
 - Determinism on Safari is unverified. Expected to hold: src/gen uses only IEEE-exact Math members (hypot was

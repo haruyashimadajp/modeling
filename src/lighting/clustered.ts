@@ -12,8 +12,10 @@ export const MAX_CLUSTERED_LIGHTS = 512;
 export class ClusteredCityLights {
   readonly lights: THREE.PointLight[] = [];
 
-  constructor(all: Light[], scene: THREE.Scene, scale = 1) {
-    if (all.length > MAX_CLUSTERED_LIGHTS) console.warn(`${all.length} lights > ClusteredLighting capacity ${MAX_CLUSTERED_LIGHTS}: the rest are not shaded`);
+  /** @param otherClustered other non-shadow lights in the scene (e.g. hero spots without shadows) that also count. */
+  constructor(all: Light[], scene: THREE.Scene, scale = 1, otherClustered = 0) {
+    const n = all.length + otherClustered;
+    if (n > MAX_CLUSTERED_LIGHTS) console.warn(`${n} lights > ClusteredLighting capacity ${MAX_CLUSTERED_LIGHTS}: the rest are not shaded`);
     for (const src of all) {
       const l = new THREE.PointLight(new THREE.Color(src.color[0], src.color[1], src.color[2]), src.intensity * scale, src.distance, 2);
       l.position.set(src.pos.x, src.pos.y, src.pos.z);

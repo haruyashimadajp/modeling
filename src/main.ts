@@ -73,7 +73,7 @@ async function buildCity(
   scene.add(new THREE.HemisphereLight(new THREE.Color(0.07, 0.075, 0.13), new THREE.Color(0.006, 0.01, 0.024), params.webgl ? 0.95 : 0.45));
   const clustered = preset.lighting === 'clustered' && !params.webgl;
   const pool = clustered ? null : new LightPool(city.lights, preset.maxLights, scene, 1);
-  const cl = clustered ? new ClusteredCityLights(city.lights, scene, 1) : null;
+  const cl = clustered ? new ClusteredCityLights(city.lights, scene, 1, Math.max(0, city.heroLights.length - 1)) : null;
   city.heroLights.forEach((h, i) => {
     const sp = new THREE.SpotLight(new THREE.Color(...h.color), h.intensity, h.distance, h.angle, h.penumbra, 2);
     sp.position.set(h.pos.x, h.pos.y, h.pos.z);
@@ -250,7 +250,7 @@ async function main(): Promise<void> {
   } else {
     const c = await buildCity(params, preset, scene, camera, renderer.domElement, () => post, renderer);
     content = c;
-    info = { seed: c.city.seed, hash: c.city.hash, view: params.view ?? 'entry', bakeMs: c.bakeMs, bakeWaitMs: c.bakeWaitMs, ...c.city.stats };
+    info = { seed: c.city.seed, hash: c.city.hash, aoHash: c.city.aoHash, view: params.view ?? 'entry', bakeMs: c.bakeMs, bakeWaitMs: c.bakeWaitMs, ...c.city.stats };
   }
 
   // eslint-disable-next-line prefer-const
@@ -310,7 +310,7 @@ async function main(): Promise<void> {
         // (a GPU stall then surfaces as a timeout here instead of a hung screenshot).
         renderer.setAnimationLoop(null);
         const shotInfo = {
-          backend, preset: preset.name, frames: clock.frame, hash: info.hash, genMs: info.ms_total, bakeMs: info.bakeMs, bakeWaitMs: info.bakeWaitMs,
+          backend, preset: preset.name, frames: clock.frame, hash: info.hash, aoHash: info.aoHash, genMs: info.ms_total, bakeMs: info.bakeMs, bakeWaitMs: info.bakeWaitMs,
           tris: renderer.info.render.triangles, draws: renderer.info.render.drawCalls,
           lighting: params.webgl ? 'pool' : preset.lighting, lights: content.lightCount, lightsInView: content.lightsInView?.(),
           compileMs, firstFrameMs: Math.round(timing.first), frameMs: Math.round(timing.avg),

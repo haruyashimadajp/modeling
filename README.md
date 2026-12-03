@@ -89,5 +89,6 @@ node tools/contact.mjs tmp/sheet.png tmp/shots/*.png --cols=2 --w=560           
 the route is walkable by a static capsule-width ray check **and** by the real first-person controller walking
 from `entry` to `rooftop`; running+jumping from every elevated route point never falls; walk-mode teleports to
 every viewpoint land on ground; enough lit sources sit in each viewpoint's frustum (and enough are reflected in
-the courtyard flood); plus one AO-on run that must finish under 15 s. `shoot.mjs` also checks that the browser
-worker produces the same city hash as Node.
+the courtyard flood); plus a full generation with the AO volume that must finish under 15 s and give the same AO
+hash twice, and the forbidden-Math check over src/gen. `shoot.mjs` also checks that the browser worker produces
+the same city hash and AO-volume hash as Node.

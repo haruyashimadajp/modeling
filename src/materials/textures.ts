@@ -3,8 +3,10 @@
 //   detail array: rg = tangent-space normal xy (0.5 + 0.5 n), b = height, a = cavity (1 open .. 0 crevice)
 // One layer per material family (LAYER below). Every pattern is exactly periodic on the unit tile (lattice
 // noise hashed modulo its period), so the layers wrap seamlessly and integer-frequency octaves stay tileable.
-// Pipeline: pass 1 writes albedo + a half-float height/cavity scratch array; pass 2 derives normals from the
-// scratch heights (wrapping finite differences) into the detail array. Mipmaps are generated on first use.
+// Pipeline, per layer: pass 1 writes albedo + a single-layer half-float height/cavity scratch; pass 2 derives
+// normals from the scratch heights (wrapping finite differences) into the detail array. Mipmaps are generated on
+// first use. Albedo is stored as sqrt (more precision in the darks); mips and blends average in that space, which
+// darkens distant surfaces slightly (like sRGB-unaware filtering) — accepted.
 
 import * as THREE from 'three/webgpu';
 import * as TSL from 'three/tsl';
@@ -317,16 +319,17 @@ export async function bakeMaterialTextures(renderer: THREE.WebGPURenderer, size:
   };
   const albedo = mk(THREE.UnsignedByteType);
   const detail = mk(THREE.UnsignedByteType);
-  const scratch = new THREE.StorageArrayTexture(size, size, LAYER_COUNT);
+  // One single-layer half-float scratch (height, cavity), reused for every layer: pass 1 for layer L writes albedo
+  // + scratch, pass 2 derives that layer's normals. (A full scratch array cost ~92 MB at 1024 px, ~369 MB at 2048.)
+  const scratch = new THREE.StorageTexture(size, size);
   scratch.type = THREE.HalfFloatType;
   scratch.minFilter = scratch.magFilter = THREE.NearestFilter;
   scratch.generateMipmaps = false;
 
   const S = size;
 
-  const passes: THREE.ComputeNode[] = [];
   for (let L = 0; L < LAYER_COUNT; L++) {
-    const fn = Fn(() => {
+    const fill = Fn(() => {
       const x = instanceIndex.mod(S);
       const y = instanceIndex.div(S);
       const uv = vec2(float(x).add(0.5), float(y).add(0.5)).div(S);
@@ -337,33 +340,30 @@ export async function bakeMaterialTextures(renderer: THREE.WebGPURenderer, size:
         const organic = smoothstep(0.45, 0.7, fbm(uv, 5, 5, 204).mul(0.5).add(0.5)).mul(float(1).sub(worley(uv, 12, 205).x.mul(0.6)));
         const puddle = fbm(uv, 4, 4, 206).mul(0.5).add(0.5);
         textureStore(storageTexture(albedo).depth(int(L)), at, vec4(blot, streak, organic, puddle)).toWriteOnly();
-        textureStore(storageTexture(scratch).depth(int(L)), at, vec4(0.5, 1, 0, 0)).toWriteOnly();
+        textureStore(scratch, at, vec4(0.5, 1, 0, 0)).toWriteOnly();
         return;
       }
       const s = RECIPES[L](uv);
       textureStore(storageTexture(albedo).depth(int(L)), at, vec4(sqrt(clamp(s.albedo, 0, 1)), clamp(s.rough, 0.02, 1))).toWriteOnly();
-      textureStore(storageTexture(scratch).depth(int(L)), at, vec4(s.height, s.cavity, 0, 0)).toWriteOnly();
+      textureStore(scratch, at, vec4(s.height, s.cavity, 0, 0)).toWriteOnly();
     });
-    passes.push(fn().compute(S * S));
+    // Normals from heights (wrapping central differences). Strength in normal units per height unit per texel.
+    const normals = Fn(() => {
+      const x = instanceIndex.mod(S);
+      const y = instanceIndex.div(S);
+      const ix = int(x);
+      const iy = int(y);
+      const ld = (dx: number, dy: number) => textureLoad(scratch, ivec2(mod(ix.add(dx + S), int(S)), mod(iy.add(dy + S), int(S)))).x;
+      const c = textureLoad(scratch, ivec2(ix, iy));
+      const strength = float(S / 512).mul(9.0);
+      const dx = ld(1, 0).sub(ld(-1, 0)).mul(strength);
+      const dy = ld(0, 1).sub(ld(0, -1)).mul(strength);
+      const n = normalize(vec3(dx.negate(), dy.negate(), 1));
+      textureStore(storageTexture(detail).depth(int(L)), uvec2(x, y), vec4(n.x.mul(0.5).add(0.5), n.y.mul(0.5).add(0.5), c.x, c.y)).toWriteOnly();
+    });
+    await renderer.computeAsync(fill().compute(S * S));
+    await renderer.computeAsync(normals().compute(S * S));
   }
-  // Normals from heights (wrapping central differences). Strength in normal units per height unit per texel.
-  const normals = Fn(() => {
-    const x = instanceIndex.mod(S);
-    const y = instanceIndex.div(S).mod(S);
-    const L = instanceIndex.div(S * S);
-    const ix = int(x);
-    const iy = int(y);
-    const ld = (dx: number, dy: number) =>
-      textureLoad(scratch, ivec2(mod(ix.add(dx + S), int(S)), mod(iy.add(dy + S), int(S)))).depth(int(L)).x;
-    const c = textureLoad(scratch, ivec2(ix, iy)).depth(int(L));
-    const strength = float(S / 512).mul(9.0);
-    const dx = ld(1, 0).sub(ld(-1, 0)).mul(strength);
-    const dy = ld(0, 1).sub(ld(0, -1)).mul(strength);
-    const n = normalize(vec3(dx.negate(), dy.negate(), 1));
-    textureStore(storageTexture(detail).depth(int(L)), uvec2(x, y), vec4(n.x.mul(0.5).add(0.5), n.y.mul(0.5).add(0.5), c.x, c.y)).toWriteOnly();
-  });
-  for (const p of passes) await renderer.computeAsync(p);
-  await renderer.computeAsync(normals().compute(S * S * LAYER_COUNT));
   // Wait for the GPU so the measured time is the real bake time.
   const device = (renderer.backend as unknown as { device?: GPUDevice }).device;
   if (device) await device.queue.onSubmittedWorkDone();

@@ -16,8 +16,8 @@ with High rendered once per review round. **No performance number has been measu
 
 ## 2. Phase 1.5 results (owner decisions applied)
 
-- **Clustered lighting works and is the default.** r187's `ClusteredLighting` shades every generated light: 214
-  on seed 1 after the review light pass (224 on seed 2, 162 on seed 3). It handles the planar reflector's nested
+- **Clustered lighting works and is the default.** r187's `ClusteredLighting` shades every generated light: 281
+  on seed 1 after the review light passes (275 on seed 2, 212 on seed 3). It handles the planar reflector's nested
   render; the shadow-casting floodlight stays on the normal path. Spike numbers (software rendering, relative only,
   145 lights at the time): Low compile 175 ms vs 330 ms for the 24-light pool, frame time about equal; High compile
   167 ms vs 978 ms for the 64-light pool, frame time 2.9 s vs 5.7 s. Capacity is 512 lights at 128 per cluster.
@@ -38,7 +38,7 @@ with High rendered once per review round. **No performance number has been measu
 
 ## 3. Phase 2: what exists
 
-- Compute-baked texture arrays: 11 procedural layers (512 px Low, 1024 Medium/High, 2048 Photo), albedo+roughness and
+- Compute-baked texture arrays: 11 procedural layers (512 px Low, 1024 Medium/High/Photo), albedo+roughness and
   normal+height+cavity, mipmapped. `?scene=textures` shows them.
 - Uber material: one material, per-vertex material ID → uniform table. Box mapping on axis-aligned faces, triplanar
   blend on oblique surfaces only (deviation, see 4.1). Anti-repetition second sample + macro mask; aperiodic
@@ -50,22 +50,23 @@ with High rendered once per review round. **No performance number has been measu
 - SSR (r187 SSRNode) for wet ground and glass, driven by a reflectivity MRT from the material; planar reflector on
   the flood.
 - AO: (a) 3D AO + sky volume baked in the worker; (b) `surf.y` vertex channel multiplied in (Phase 3 modules write
-  it); (c) GTAO from a half-resolution pre-pass. All read through `src/materials/ao.ts`.
+  it); (c) GTAO at half resolution from the scene pass's depth/normal MRT, applied in post. Layers (a)/(b) are read
+  through `src/materials/ao.ts`; (c) is screen space by nature.
 - **Measured bake times** (headless, idle container, seed 1): material bake 2.0-2.1 s at Low and 3.6-3.7 s at High.
   It runs on the GPU while the worker generates, so it adds **0.24-0.28 s (Low) / 1.5-1.7 s (High)** to load
   time after generation (acceptance: ≤ 3 s). The AO volume adds 1.0-1.4 s inside generation (full generation
-  1.4-1.7 s).
+  1.4-1.7 s). If the AO volume is counted as load-time baking too, Low adds ~1.3-1.7 s and High ~2.5-3.1 s, so High
+  is borderline; the material bake standalone is 2.0 s (Low) / 3.6 s (High), so the overlap assumption matters.
 
 ## 4. Deviations from PLAN.md (need acknowledgement)
 
 1. **Box mapping instead of full triplanar.** Almost all city faces are axis-aligned, where a 3-way blend costs 3x
    the samples for no visible gain. Oblique fragments (rubble, tilted slabs, soffits) do get the true triplanar
    blend, inside a branch.
-2. **GTAO also darkens the lit result (55 %, not on emitters)**, not only indirect light. At night almost all light
-   is direct from local emitters, so physically correct indirect-only AO was invisible (mean change < 0.4/255).
-   This costs a pre-pass (extra geometry pass, half resolution, trivial material): roughly 2x draw calls on the
-   GPU side. Phase 8 should measure it; options are a depth pre-pass that the main pass reuses, or GTAO from the main
-   pass's own depth/normal MRT applied one frame late.
+2. **GTAO is applied to the lit result in post (65 %, per-pixel weight from the material: 0 on emitters and
+   non-uber surfaces), not to indirect light inside the material.** At night almost all light is direct from local
+   emitters, so physically correct indirect-only AO was invisible (mean change < 0.4/255). It reads the scene pass's
+   own depth + normal MRT (shared with SSR) at half resolution, so it adds no geometry pass.
 3. **Direct-light roughness floor** (section 2). A deliberate non-physical choice.
 4. **AO layer (b)** exists only as the hook (`surf.y`, multiplied into the volume). Per-variant baking belongs with
    the Phase 3 module library; instanced modules will need an instance attribute feeding the same function.
@@ -99,7 +100,7 @@ with High rendered once per review round. **No performance number has been measu
 
 - `http://localhost:5173/?preset=medium&seed=1&view=entry&debug=1`: fps, GPU ms, draw calls with everything on.
   Then add `&gtao=0`, `&ssr=0` to see what each costs.
-- `http://localhost:5173/?preset=high&seed=1&view=courtyard&debug=1`: High with POM, GTAO full res, SSR 0.75.
+- `http://localhost:5173/?preset=high&seed=1&view=courtyard&debug=1`: High with POM, GTAO, SSR 0.75.
   Add `&pom=0` to see POM's cost.
 - `http://localhost:5173/?preset=medium&seed=1&view=market`: materials at walking distance (walk with WASD after
   clicking): wet paving, puddles with ripples, interior-mapped windows.
