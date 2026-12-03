@@ -369,6 +369,13 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     mb.beam([x - 0.2, y + h1, z + d / 2], [x + w + 0.2, y + h0 + 0.05, z + d / 2], d + 0.4, 0.04, MAT.RUST);
     // door slab
     mb.box(x + w * 0.3, y, z - 0.02, x + w * 0.3 + 0.8, y + 1.9, z, MAT.METAL, { skip: ['pz'] });
+    // Bare bulb on a bracket: someone lives here (and the roof deck around it reads at night).
+    // On the back (+z) wall: the rooftop viewpoint looks at the shack from that side.
+    const bx = x + w * 0.6;
+    const bz = z + d;
+    mb.beam([bx, y + 1.95, bz], [bx, y + 1.95, bz + 0.35], 0.02, 0.02, MAT.METAL);
+    mb.box(bx - 0.05, y + 1.8, bz + 0.3, bx + 0.05, y + 1.92, bz + 0.4, MAT.EMISSIVE_WARM);
+    lights.push({ pos: { x: bx, y: y + 1.75, z: bz + 0.45 }, color: [1.0, 0.68, 0.4], intensity: 5, distance: 10, priority: 3, kind: 'tungsten' });
   }
 
   /** The rooftop landmark: dressing placed in the view cone from the bridge landing (3-12 m). */
@@ -423,7 +430,9 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
       mb.obox([ant[0], y + 1.6, ant[1]], [0.7, 0.7, 0], [-0.7, 0.7, 0], [0, 0, 1], 0.05, 0.6, 0.6, MAT.METAL);
     }
     // Squatter shack near the outer corner.
-    const sh = place(tr.range(10, 12), 2.4, 1.6);
+    // (Roofs are 10-13 m across the view diagonal: fall back to nearer spots so the shack and its lamp exist.)
+    const shD = tr.range(10, 12);
+    const sh = place(shD, 2.4, 1.6) ?? place(shD * 0.75, 2.8, 1.4) ?? place(shD * 0.6, 3.4, 1.3);
     if (sh) shack(sh[0] - 1.2, y, sh[1] - 1, 2.4, 2.0, tr);
   }
 
