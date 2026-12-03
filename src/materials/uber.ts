@@ -159,8 +159,41 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   const macro: N = texture(ALB, uvW.div(24)).depth(int(LAYER.MACRO));
   const uv2: N = uv1.mul(0.413).add(vec2(0.31, 0.17)).add(vec2(uv1.y.mul(0.07), 0));
   const wRep: N = smoothstep(0.35, 0.68, macro.r).mul(0.55);
-  const A: N = mix(texture(ALB, uv1).depth(layer), texture(ALB, uv2).depth(layer), wRep);
-  const D: N = mix(texture(DET, uv1).depth(layer), texture(DET, uv2).depth(layer), wRep);
+  const A0: N = mix(texture(ALB, uv1).depth(layer), texture(ALB, uv2).depth(layer), wRep);
+  const D0: N = mix(texture(DET, uv1).depth(layer), texture(DET, uv2).depth(layer), wRep);
+  // Triplanar blend where the surface is oblique (rubble, tilted slabs, stair soffits): the box mapping above
+  // covers axis-aligned faces (almost all of the city) with one projection; oblique fragments blend all three.
+  // Detail normals are blended in world space and re-expressed in the dominant frame (T, B) used downstream.
+  const w4: N = an.mul(an).mul(an.mul(an));
+  const w3: N = w4.div(w4.x.add(w4.y).add(w4.z));
+  const oblique: N = max(w3.x, max(w3.y, w3.z)).lessThan(0.96);
+  const uvX: N = vec2(pw.z.mul(sx.negate()), pw.y).div(rowA.y); // T (0,0,-sx), B (0,1,0)
+  const uvY: N = vec2(pw.x, pw.z.mul(sy.negate())).div(rowA.y); // T (1,0,0),   B (0,0,-sy)
+  const uvZ: N = vec2(pw.x.mul(sz), pw.y).div(rowA.y); //          T (sz,0,0),  B (0,1,0)
+  const A: N = Fn(() => {
+    const r: N = A0.toVar();
+    If(oblique, () => {
+      r.assign(texture(ALB, uvX).depth(layer).mul(w3.x).add(texture(ALB, uvY).depth(layer).mul(w3.y)).add(texture(ALB, uvZ).depth(layer).mul(w3.z)));
+    });
+    return r;
+  })();
+  const D: N = Fn(() => {
+    const r: N = D0.toVar();
+    If(oblique, () => {
+      const dx: N = texture(DET, uvX).depth(layer);
+      const dy: N = texture(DET, uvY).depth(layer);
+      const dz: N = texture(DET, uvZ).depth(layer);
+      const px: N = vec3(0, 0, sx.negate()).mul(dx.r.mul(2).sub(1)).add(vec3(0, 1, 0).mul(dx.g.mul(2).sub(1)));
+      const py: N = vec3(1, 0, 0).mul(dy.r.mul(2).sub(1)).add(vec3(0, 0, sy.negate()).mul(dy.g.mul(2).sub(1)));
+      const pz: N = vec3(sz, 0, 0).mul(dz.r.mul(2).sub(1)).add(vec3(0, 1, 0).mul(dz.g.mul(2).sub(1)));
+      const pert: N = px.mul(w3.x).add(py.mul(w3.y)).add(pz.mul(w3.z));
+      r.assign(vec4(
+        dot(pert, T).mul(0.5).add(0.5), dot(pert, B).mul(0.5).add(0.5),
+        dx.b.mul(w3.x).add(dy.b.mul(w3.y)).add(dz.b.mul(w3.z)), dx.a.mul(w3.x).add(dy.a.mul(w3.y)).add(dz.a.mul(w3.z)),
+      ));
+    });
+    return r;
+  })();
   const cavity: N = D.a;
   const up: N = clamp(ng.y, 0, 1);
   const side: N = float(1).sub(an.y);
