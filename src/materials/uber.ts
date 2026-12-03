@@ -24,13 +24,16 @@ const {
 } = TSL as any;
 const TAU_ = 6.283185307179586;
 /**
- * Select in uniform flow (r187 `select().uniformFlow()`: a WGSL select() ternary). Plain TSL select() compiles to
- * if/else blocks, and a shared node first built inside a branch is regenerated in every branch and again for every
- * material output (colour, roughness, normal, emissive, MRT): the shader had grown to 12k lines with ~340 texture
- * fetches for ~15 distinct ones. Rule: any select whose operands are not constants or trivially cheap uses pick(),
- * and If() bodies only reference cheap nodes (anything heavy is computed before, or applied after, the branch).
+ * Branchless select. Plain TSL select() compiles to if/else blocks, and a shared node first built inside a branch is
+ * regenerated in every branch and again for every material output (colour, roughness, normal, emissive, MRT): the
+ * shader had grown to 12k lines with ~340 texture fetches for ~15 distinct ones. Rule: any select whose operands are
+ * not constants or trivially cheap uses pick(), and If() bodies only reference cheap nodes (anything heavy is
+ * computed before, or applied after, the branch).
+ * mix() by a 0/1 weight, not r187's select().uniformFlow(): that ternary dropped the results of operands that
+ * contain Fn/If blocks (the triplanar and interior Fns: every surface rendered flat). Operands must therefore stay
+ * finite (0 * NaN = NaN): divisions in them are guarded.
  */
-const pick = (c: N, a: N, b: N): N => select(c, a, b).uniformFlow();
+const pick = (c: N, a: N, b: N): N => mix(b, a, float(c));
 
 /**
  * Minimum roughness for analytic (punctual) light speculars. The scene's point lights stand in for area sources
