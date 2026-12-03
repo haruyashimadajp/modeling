@@ -9,7 +9,7 @@
 // Headless path: Chromium's WebGPU on the SwiftShader Vulkan adapter (software). --webgl uses the WebGL2 fallback.
 
 import { createRequire } from 'node:module';
-import { mkdirSync, writeFileSync, statSync } from 'node:fs';
+import { mkdirSync, writeFileSync, statSync, lstatSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -48,7 +48,11 @@ if (jpgDir) mkdirSync(jpgDir, { recursive: true });
 async function startServer() {
   if (args.url) return { url: args.url.replace(/\/$/, ''), close: async () => {} };
   const { createServer } = await import('vite');
-  const server = await createServer({ root, logLevel: 'error', server: { port: 0, host: '127.0.0.1' } });
+  // A clean export (review) symlinks node_modules: give it its own dep-optimizer cache unless VITE_CACHE_DIR is set,
+  // so concurrent renders from different trees don't invalidate each other's optimized deps.
+  const shared = lstatSync(resolve(root, 'node_modules'), { throwIfNoEntry: false })?.isSymbolicLink();
+  const cacheDir = process.env.VITE_CACHE_DIR ?? (shared ? resolve(root, 'tmp/.vite') : undefined);
+  const server = await createServer({ root, logLevel: 'error', ...(cacheDir ? { cacheDir } : {}), server: { port: 0, host: '127.0.0.1' } });
   await server.listen();
   const addr = server.httpServer.address();
   return { url: `http://127.0.0.1:${addr.port}`, close: () => server.close() };

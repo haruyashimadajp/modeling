@@ -245,8 +245,10 @@ ClusteredLighting (Forward+, per-cluster light lists built in compute). The cour
 works (ClusteredLighting keeps a separate cluster grid per nesting level). The shadow-casting floodlight stays on
 the default per-material path (ClusteredLightsNode skips `castShadow` lights). The pool remains as `?lights=pool`
 and is used on the WebGL2 fallback by choice (ClusteredLightsNode has a WebGL2 transform-feedback path, but the
-fallback is only for Low verification). No artefacts in side-by-side shots. ClusteredLighting is sized
-(256 lights, 32 px tiles, 24 slices, 128 lights per cluster) from the measured peak of ~50 lights per cluster.
+fallback is only for Low verification). No artefacts in side-by-side shots. ClusteredLighting was first sized
+256 lights / 32 px tiles / 24 slices / 128 per cluster (measured peak ~50 per cluster); after the review-r1 light
+pass (160-230 lights) it is 512 lights, 128 per cluster, and the tile size scales with internal height (~40 x 23
+tiles at any resolution). The table below was measured with 145 lights.
 If the pool fallback ever needs more lights, r187's `lighting/DynamicLighting.js` (uniform-array loop instead
 of unrolled lights) is the drop-in to try.
 
@@ -283,7 +285,8 @@ Engineer (B): 0 critical, 1 major, minors.
   `Math['cos']`, files in subfolders) -> `tools/check-math.ts` parses every src/gen file (esbuild strips types,
   acorn + acorn-walk), recurses into subfolders, rejects aliasing and computed access, and holds dmath.ts to a
   tighter list {sqrt, abs, round, PI}.
-- [B min] Reflector virtual camera did not carry `reversedDepth` -> set from the main camera each frame.
+- [B min] Reflector virtual camera did not carry `reversedDepth` -> copied from the main camera when the virtual
+  camera is cloned (the main camera is already flagged then).
 - [B min] ClusteredLighting constructed with defaults -> sized to the scene. Camera far 1000 clipped the sky
   sphere at some angles -> far 1200, sky radius 950. Light frustum count ignored the coordinate system -> fixed.
 - [B min] First-frame compile stall -> scene pass warm-up `compileAsync` (with the reversed-Z depth type set first).
@@ -306,6 +309,29 @@ Art (A): 0 critical, 3 major, 4 minor. Verified reversed-Z causes no regression 
 - [A min, deferred] Entry palette lacks blue-black on seeds 2/3 (s3 blank tan wall) -> Phase 2 material/fill pass
   and Phase 3 kitbash. s3 collapse framing and the bright collapse slab in the courtyard view -> slab darkening
   above addresses the slab; framing left for Phase 3 landmark pass.
+
+### Review round 2 (Phase 1.5)
+Same protocol, clean export of 1d4f855 (renders produced once by a background job from the export and shared by
+both reviewers: software WebGPU needs ~13 min per 64-frame view, so two parallel protocol renders would have taken
+~4 h).
+
+Engineer (B): 0 critical, 0 major, 8 minor. test:gen seeds 1-3 pass; oblique clip checked numerically (points on
+the plane at NDC z = 1, 200k visible points all inside [0,1]); TRAA/SSR/shadows/Frustum all reversed-Z aware;
+cluster assignment simulated on the CPU: peak 55-77 lights per cluster at 720p, 89 at reflector resolution.
+- [B min] Math checker: external library calls unchecked, template-literal computed keys, eval/Function, line
+  numbers from esbuild output -> external value imports must be on an allow-list (three: Vector3, Ray,
+  BufferGeometry, BufferAttribute, DoubleSide; three-mesh-bvh: MeshBVH); eval, Function, dynamic import and any
+  non-literal computed key on globalThis/window/self are rejected; types stripped with Node's
+  stripTypeScriptTypes (source positions kept).
+- [B min] ClusteredLighting truncates silently and its memory grows with resolution -> warning above 512 lights;
+  tile size scales with internal height.
+- [B min] Docs stale (SSR "does nothing", 145 lights, 256 capacity, reflector reversedDepth wording) -> fixed.
+- [B min] Pool frustum ignored coordinate system / reversed depth -> fixed.
+- [B min] Blade-sign light could sit inside the next blade on dense courtyard faces -> blades keep >= 1.02 m apart.
+- [B min] Clean exports share the Vite cache unless VITE_CACHE_DIR is set -> shoot.mjs uses `<export>/tmp/.vite`
+  when node_modules is a symlink.
+- [B min, not fixed] lightPool.ts duplicates r187's DynamicLighting / ClusteredLighting WebGL2 path; stats.ts
+  overlaps r187's Inspector -> known issues (fallback is Low-only; Inspector belongs to Phase 8).
 
 ## Decisions
 
@@ -358,5 +384,11 @@ Art (A): 0 critical, 3 major, 4 minor. Verified reversed-Z causes no regression 
   under fast camera motion. Revisit with SSR/ripples (Phase 2/4).
 - Determinism on Safari is unverified. Expected to hold: src/gen uses only IEEE-exact Math members (hypot was
   replaced too in Phase 1.5) and test:gen enforces it.
-- Preset flags `ssr`, `gtao`, `volumetricFog`, `grain` and `dynamicResolution` exist but do nothing yet; `PHOTO`
-  is not reachable until Phase 7.
+- Preset flags `volumetricFog`, `grain` and `dynamicResolution` exist but do nothing yet (`ssr` and `gtao` are live
+  since Phase 2); `PHOTO` is not reachable until Phase 7.
+- `src/lighting/lightPool.ts` (WebGL2 / `?lights=pool` fallback) could be retired for r187's
+  `lighting/DynamicLighting.js` or ClusteredLighting's WebGL2 path; kept while the fallback is Low-only.
+- Per-pass GPU timings: r187's `examples/jsm/inspector/Inspector.js` provides them; use it in Phase 8 instead of
+  extending `src/core/stats.ts`.
+- ClusteredLighting's tile size is chosen once at start-up from the internal height; a large window resize keeps
+  the old tile size (more clusters, more memory) until reload.

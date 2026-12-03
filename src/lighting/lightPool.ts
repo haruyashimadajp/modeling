@@ -50,7 +50,7 @@ export class LightPool {
     if (this.first || cam.distanceToSquared(this.last) > 4 || this.dir.dot(this.lastDir) < 0.94) {
       camera.updateMatrixWorld();
       this.m4.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-      this.frustum.setFromProjectionMatrix(this.m4);
+      this.frustum.setFromProjectionMatrix(this.m4, camera.coordinateSystem, camera.reversedDepth);
       this.lastDir.copy(this.dir);
       this.select(cam);
     }

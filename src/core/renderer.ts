@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import type { AppParams } from './params';
 import type { Preset } from './presets';
 import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
+import { MAX_CLUSTERED_LIGHTS } from '../lighting/clustered';
 
 export interface RendererInfo {
   renderer: THREE.WebGPURenderer;
@@ -28,15 +29,21 @@ export async function createRenderer(params: AppParams, preset: Preset, containe
     reversedDepthBuffer: !params.webgl,
     alpha: false,
   });
-  // Clustered lighting needs compute: WebGPU only (the WebGL2 fallback keeps the light pool).
-  // Sized to the scene: ~200-230 generated lights since the per-kind light pass (long signs emit several points);
-  // 512 leaves room for Phase 4's signage. Measured peaks of 42-50 lights per cluster at entry/market/courtyard
-  // before that pass, so 128 per cluster still has headroom.
-  if (preset.lighting === 'clustered' && !params.webgl) renderer.lighting = new ClusteredLighting(512, 32, 24, 128);
   await renderer.init();
   const backend = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'webgpu' : 'webgl2';
   applyPixelRatio(renderer, preset, params.scale);
   renderer.setSize(window.innerWidth, window.innerHeight);
+  // Clustered lighting needs compute: WebGPU only (the WebGL2 fallback keeps the light pool).
+  // Sized to the scene: ~160-230 generated lights since the per-kind light pass; CPU simulation of the cluster
+  // assignment gave peaks of 55-77 lights per cluster at 720p (89 at reflector resolution), so 128 per cluster and
+  // 512 lights have headroom (overflow is truncated silently: ClusteredCityLights warns above MAX_CLUSTERED_LIGHTS).
+  // Tile size scales with the internal height so the grid stays ~40 x 23 tiles: per-cluster counts match the
+  // 720p numbers and light-index memory stays ~11 MB instead of growing to ~44 MB at 1440p.
+  if (preset.lighting === 'clustered' && !params.webgl) {
+    const h = renderer.getDrawingBufferSize(new THREE.Vector2()).y;
+    const tile = Math.max(16, Math.round((32 * h) / 720 / 8) * 8);
+    renderer.lighting = new ClusteredLighting(MAX_CLUSTERED_LIGHTS, tile, 24, 128);
+  }
   // Tone mapping and exposure are applied by the post pipeline (renderer output transform is off there).
   renderer.toneMapping = THREE.NoToneMapping;
   renderer.outputColorSpace = THREE.SRGBColorSpace;

@@ -954,7 +954,9 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
           y = f.kind === 'gap' ? y + gapStep : y1 + tr.range(0.7, 2.6);
         }
         const dense = f.kind === 'courtyard' ? 0.65 : 1;
-        a += (blade ? tr.range(0.9, 2.2) : wdtUsed + tr.range(0.6, 1.8)) * dense;
+        // Blades keep >= 1.02 m apart (0.22 m blade + its 0.5 m side light + clearance) so a blade's light never
+        // sits inside the next blade.
+        a += blade ? Math.max(1.02, tr.range(0.9, 2.2) * dense) : (wdtUsed + tr.range(0.6, 1.8)) * dense;
       }
     }
   }

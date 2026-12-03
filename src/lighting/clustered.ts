@@ -6,10 +6,14 @@
 import * as THREE from 'three/webgpu';
 import type { Light } from '../gen/types';
 
+/** ClusteredLighting capacity (src/core/renderer.ts). Lights beyond it are dropped silently by three. */
+export const MAX_CLUSTERED_LIGHTS = 512;
+
 export class ClusteredCityLights {
   readonly lights: THREE.PointLight[] = [];
 
   constructor(all: Light[], scene: THREE.Scene, scale = 1) {
+    if (all.length > MAX_CLUSTERED_LIGHTS) console.warn(`${all.length} lights > ClusteredLighting capacity ${MAX_CLUSTERED_LIGHTS}: the rest are not shaded`);
     for (const src of all) {
       const l = new THREE.PointLight(new THREE.Color(src.color[0], src.color[1], src.color[2]), src.intensity * scale, src.distance, 2);
       l.position.set(src.pos.x, src.pos.y, src.pos.z);
