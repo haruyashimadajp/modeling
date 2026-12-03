@@ -495,6 +495,36 @@ reference heavy nodes: now 1.5k lines and 15 fetches; compile 1.9 s -> 1.0 s and
 faster than HEAD in software (relative only; real-GPU cost unmeasured, but every output had been recomputing the
 texture chain, so the gain should carry over). Rule recorded in uber.ts next to `pick()`.
 
+### Phase 2 review round 2
+Fresh pair on commit ce166bc (engineer on the code; art on a clean-export render set of the same commit, plus a
+High market shot for POM).
+
+Engineer (B): 0 critical, 2 major, 10 minor.
+- [B maj] Rooftop festoon sagged to 1.72 m across the route on 4/8 seeds and crossed the collapsed tank on 5/8 (no
+  collider; only the anchors were route-checked) -> anchors raised (pole 3.4 m, a mast on the shack to 3.2 m, sag
+  0.4 m: bulbs stay above ~2.7 m) and the span is sampled against the route (2.3 m headroom within 0.9 m) and the
+  tank's real footprint; the festoon is dropped if either fails (present on all 8 test seeds).
+- [B maj] Round 1's "explicit gradients in uniform control flow" was not true for the triplanar fetches: TSL builds a
+  node where it is first referenced, so the dFdx/dFdy landed inside the If -> declared as vars before the branch;
+  verified in the dumped WGSL (every dpdx/dpdy/fwidth now at function scope).
+- [B min, rejected] pick() should be r187's `select().uniformFlow()` (NaN-safe ternary): tried; it dropped the
+  results of operands that contain Fn/If blocks (every surface rendered flat, mean luma 56 -> 36). pick() stays a
+  0/1 mix; the reviewer traced every operand as finite. The texture bake (no Fn/If in its operands) does use
+  `select().uniformFlow()` for its Worley selects (finding m4); the baked layers were checked visually.
+- [B min] Ripples aliased (1.4-1.9 cm rings) and were cut at cell borders -> each ring layer fades by pixel
+  footprint (fwidth, taken before the branch) and near its cell border. The distant flood, where rings are
+  sub-pixel, is wobbled by two drifting mipmapped samples of the macro noise instead.
+- [B min] Anti-repetition block borders formed a 7.2 m lattice; POM searched only sample 1's heights -> block rows
+  staggered by 1.5 tiles; POM searches the dominant variant.
+- [B min] Stale numbers (bake times, light counts, AO hash) -> re-measured below; texture-fetch count stated per
+  preset (Low 15 incl. the shadow compare; High +8 and Photo +16 POM taps).
+- [B min] Stale comments/docs (rotated sample, 3 cm relief, flood "for now", GTAO pre-pass, missing
+  `?debugweather=1`) -> fixed. The shot harness's GPU-idle timeout went 60 -> 180 s (a full-res Low frame took
+  ~25 s in software before the shader fix, and up to ~3 frames are in flight).
+- [B min] `time` typed as `{ value }` (cast at the call) -> `UniformNode<'float', number>`; duplicate window-width
+  node and a redundant select removed.
+- [B min] `?debugweather=1` was still lit -> unlit (rough, non-metal), no SSR, no GTAO.
+
 ## Decisions
 
 - Headless path is real WebGPU (SwiftShader Vulkan) rather than the WebGL2 fallback, so compute and storage

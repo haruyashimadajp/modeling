@@ -41,12 +41,15 @@ with High rendered once per review round. **No performance number has been measu
 - Compute-baked texture arrays: 11 procedural layers (512 px Low, 1024 Medium/High/Photo), albedo+roughness and
   normal+height+cavity, mipmapped. `?scene=textures` shows them.
 - Uber material: one material, per-vertex material ID → uniform table. Box mapping on axis-aligned faces, triplanar
-  blend on oblique surfaces only (deviation, see 4.1). Anti-repetition second sample + macro mask; aperiodic
-  puddle layout.
-- Weathering (grime, streaks from slab edges, rust, moss in dead zones), wetness from sky visibility, puddles with
-  animated ripples, POM at High (8 steps) / Photo (16).
-- Interior mapping on every facade window: rooms with a lamp model, curtains/blinds, silhouettes, lit fraction by
-  zone, broken / boarded / shuttered states. Ground floors read as shopfronts.
+  blend on oblique surfaces only (deviation, see 4.1). Anti-repetition: a grid-aligned shifted second sample picked
+  by a macro mask; aperiodic puddle layout.
+- Weathering: grime (AO, wall bases, storey lines), soot below slab edges, narrow rain streaks from window sills and
+  slab edges, tall water stains, per-bay paint fade, rust, moss in dead zones, weathered roller shutters
+  (`?debugweather=1` shows the masks). Wetness from sky visibility, puddles with sparse rain ripples (shared with
+  the flood, where they wobble the planar reflection), POM at High (8 steps) / Photo (16).
+- Interior mapping on every facade window: rooms with a lamp model, curtains/blinds, silhouettes, fluorescent
+  tubes, lit fraction by zone, broken / boarded / shuttered states. Ground-floor shops have shelving, goods and a
+  counter.
 - SSR (r187 SSRNode) for wet ground and glass, driven by a reflectivity MRT from the material; planar reflector on
   the flood.
 - AO: (a) 3D AO + sky volume baked in the worker; (b) `surf.y` vertex channel multiplied in (Phase 3 modules write
@@ -70,8 +73,8 @@ with High rendered once per review round. **No performance number has been measu
 3. **Direct-light roughness floor** (section 2). A deliberate non-physical choice.
 4. **AO layer (b)** exists only as the hook (`surf.y`, multiplied into the volume). Per-variant baking belongs with
    the Phase 3 module library; instanced modules will need an instance attribute feeding the same function.
-5. **POM applies to every material with a meaningful normal map** (not only ground/brick/tile), with a 3 cm relief
-   scaled by normal strength.
+5. **POM applies to every material with a meaningful normal map** (not only ground/brick/tile), with a relief per
+   material (rubble 7 cm, paving 1.5 cm, corrugated 2.5 cm, mosaic 4 mm, else 2 cm), faded out past 12 m.
 6. **Vertex AO bake** now runs only for the WebGL2 fallback; the WebGPU path uses the volume.
 7. **Review renders are shared**: software WebGPU needs ~13 min per 64-frame view, so the protocol renders are
    produced once from a clean export and both reviewers judge the same images (re-rendering extras if needed).
@@ -80,9 +83,14 @@ with High rendered once per review round. **No performance number has been measu
 
 ## 5. Risks and open questions for upcoming phases
 
-1. **Shader cost on real GPUs is unknown.** The uber shader does 4-5 array samples + macro/puddle/streak samples
-   + AO volume + clustered light loop (up to ~60 lights per cluster) + interior mapping in a branch; POM adds 8-16.
-   It is the first thing to measure on the Mac (`?debug=1`, compare `?gtao=0`, `?ssr=0`, `?pom=0`).
+1. **Shader cost on real GPUs is unknown.** The uber fragment shader has 15 texture fetches at Low (base + anti-
+   repetition 4, triplanar 6 in a branch, macro 1, puddles 2, AO volume 1, shadow compare 1) + the clustered light
+   loop (up to ~60 lights per cluster) + interior mapping in a branch; POM adds 8 (High) / 16 (Photo) taps. It is
+   the first thing to measure on the Mac (`?debug=1`, compare `?gtao=0`, `?ssr=0`, `?pom=0`).
+   **Shader-structure rule for later phases:** TSL's `select()` compiles to if/else and an `If` body regenerates
+   any heavy node it references; before the Phase 2 fix the shader had 168-340 fetches in code and every material
+   output recomputed the texture chain. Use `pick()` (uber.ts) for selects with heavy operands, keep If bodies
+   cheap, and check `renderer.debug.getShaderAsync()` after material changes.
 2. **Light count grows in Phase 4** (signage). Capacity is 512; ClusteredLighting truncates silently above that
    (we warn). 128 per cluster is the other ceiling.
 3. **Facade ownership (Phase 3)**: windows are procedural in the material (from `fac` bay/floor coordinates), signs
@@ -114,9 +122,9 @@ DECISIONS_PLACEHOLDER
 
 ## 8. Where things are
 
-- Materials: `src/materials/textures.ts` (bake), `uber.ts` (material, lighting model), `ao.ts` (AO abstraction),
+- Materials: `src/materials/textures.ts` (bake), `uber.ts` (material, lighting model), `rain.ts` (ripples), `ao.ts` (AO abstraction),
   `blockout.ts` (WebGL2 fallback palette). AO volume: `src/gen/aovolume.ts`. Post: `src/post/pipeline.ts` (SSR,
   GTAO, TRAA, bloom, tone mapping). Lights: `src/lighting/clustered.ts`.
-- URL overrides: `?lights=pool`, `?gtao=0`, `?ssr=0`, `?pom=N`, `?refl=0`, `?debugao=1`, `?fwd=m` (move the
+- URL overrides: `?lights=pool`, `?gtao=0`, `?ssr=0`, `?pom=N`, `?refl=0`, `?debugao=1`, `?debugweather=1`, `?fwd=m` (move the
   viewpoint forward), `?cam=x,y,z,yawDeg,pitchDeg[,fov]`, `?scene=textures`.
 - Shots: `docs/shots/phase-2/*.jpg` (seed 1, Low, 64 frames).
