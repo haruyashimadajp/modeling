@@ -16,8 +16,8 @@ with High rendered once per review round. **No performance number has been measu
 
 ## 2. Phase 1.5 results (owner decisions applied)
 
-- **Clustered lighting works and is the default.** r187's `ClusteredLighting` shades every generated light: 281
-  on seed 1 after the review light passes (275 on seed 2, 212 on seed 3). It handles the planar reflector's nested
+- **Clustered lighting works and is the default.** r187's `ClusteredLighting` shades every generated light: 286
+  on seed 1 after the review light passes (280 on seed 2, 217 on seed 3). It handles the planar reflector's nested
   render; the shadow-casting floodlight stays on the normal path. Spike numbers (software rendering, relative only,
   145 lights at the time): Low compile 175 ms vs 330 ms for the 24-light pool, frame time about equal; High compile
   167 ms vs 978 ms for the 64-light pool, frame time 2.9 s vs 5.7 s. Capacity is 512 lights at 128 per cluster.
@@ -55,11 +55,12 @@ with High rendered once per review round. **No performance number has been measu
 - AO: (a) 3D AO + sky volume baked in the worker; (b) `surf.y` vertex channel multiplied in (Phase 3 modules write
   it); (c) GTAO at half resolution from the scene pass's depth/normal MRT, applied in post. Layers (a)/(b) are read
   through `src/materials/ao.ts`; (c) is screen space by nature.
-- **Measured bake times** (headless, idle container, seed 1): material bake 2.0-2.1 s at Low and 3.6-3.7 s at High.
-  It runs on the GPU while the worker generates, so it adds **0.24-0.28 s (Low) / 1.5-1.7 s (High)** to load
-  time after generation (acceptance: ≤ 3 s). The AO volume adds 1.0-1.4 s inside generation (full generation
-  1.4-1.7 s). If the AO volume is counted as load-time baking too, Low adds ~1.3-1.7 s and High ~2.5-3.1 s, so High
-  is borderline; the material bake standalone is 2.0 s (Low) / 3.6 s (High), so the overlap assumption matters.
+- **Measured bake times** (headless, software WebGPU, seed 1, final Phase 2 code): material bake 2.7-2.8 s at Low
+  and 4.0-4.4 s at High. It runs on the GPU while the worker generates, so it adds **0.07-0.08 s (Low) /
+  1.4-1.5 s (High)** to load time after generation (acceptance: ≤ 3 s). The AO volume adds 1.0-1.4 s inside
+  generation (full generation 1.5-1.7 s). If the AO volume is counted as load-time baking too, Low adds ~1.1-1.5 s
+  and High ~2.4-2.9 s; standalone (no overlap) the material bake alone is 2.7 s (Low) / 4.0-4.4 s (High), over
+  budget at High. So the acceptance holds only with the overlap, and real-GPU numbers will differ.
 
 ## 4. Deviations from PLAN.md (need acknowledgement)
 

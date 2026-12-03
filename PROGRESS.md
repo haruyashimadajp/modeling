@@ -392,14 +392,17 @@ level with neighbouring facades and lamp pools ~4.8:1 against slabs, Low reflect
 - **Direct-light roughness floor** (0.35) in the uber material's lighting model: point lights stand in for area
   sources and otherwise became sourceless pinpoints on glass/puddles (review finding).
 
-### Measured (headless, software WebGPU in this container; seed 1)
-- Material bake: Low 512 px **2.0-2.1 s**, High 1024 px **3.6-3.7 s**. It runs on the GPU while the worker
-  generates, so the load time it adds after generation is **0.24-0.28 s at Low, 1.5-1.7 s at High** (acceptance:
-  <= 3 s). 3 runs Low, 2 High, idle machine.
-- AO volume bake (worker, part of generation): 1.0-1.4 s; full generation 1.4-1.7 s (Node: 1.5-1.8 s).
-- Lights: 281 on seed 1 (275 / 212 on seeds 2 / 3) after the Phase 1.5 review light passes (214 after round 1).
-- Frame cost here is dominated by software rasterisation of the uber shader (~12 s per 1280x720 frame at Low,
-  4x less at half resolution) and is meaningless for real GPUs.
+### Measured (headless, software WebGPU in this container; seed 1; commit 6ef85cb, after review round 2)
+- Material bake: Low 512 px **2.7-2.8 s**, High 1024 px **4.0-4.4 s** (round 1's crack networks and two-scale
+  rubble added ~0.7 s; before them 2.0-2.1 / 3.6-3.7 s). It runs on the GPU while the worker generates, so the
+  load time it adds after generation is **0.07-0.08 s at Low, 1.4-1.5 s at High** (acceptance: <= 3 s). 3 runs
+  Low, 2 High; the machine was idle apart from a reviewer reading images.
+- AO volume bake (worker, part of generation): 1.0-1.4 s (earlier measurement; geometry since changed only on the
+  rooftop); full generation 1.5-1.7 s.
+- Lights: 286 on seed 1 (280 / 217 on seeds 2 / 3; review round 1 added the rooftop pole lamp, festoon and a second
+  sign point). AO-volume hash on seed 1 is now 3f98f173 (cffb9373 at 83d883c).
+- Frame cost here is dominated by software rasterisation and is meaningless for real GPUs. Relative only: after
+  the shader-structure fix a 1280x720 Low frame takes ~6 s instead of ~12 s.
 
 ### Review round 3 (Phase 1.5, final) and Phase 2 review round 1
 One fresh reviewer pair on commit 3acc858 covered both scopes with separate reports (shared protocol renders).
