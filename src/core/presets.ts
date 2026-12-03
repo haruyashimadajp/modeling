@@ -40,7 +40,7 @@ export interface Preset {
   /** SSR pass resolution scale. */
   ssrScale: number;
   gtao: boolean;
-  /** GTAO pre-pass + AO resolution scale. */
+  /** GTAO resolution scale (reads the scene pass's depth + normal MRT). */
   gtaoScale: number;
   /** Parallax occlusion mapping steps in the uber material (0 = off). */
   pomSteps: number;

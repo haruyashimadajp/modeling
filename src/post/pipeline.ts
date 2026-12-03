@@ -31,7 +31,7 @@ export interface PostOptions {
   exposure: number;
   /** Screen-space reflections for wet ground (0 = off, else resolution scale of the SSR pass). */
   ssr: number;
-  /** GTAO, AO layer (c) of PLAN §5.4 (0 = off, else resolution scale of the depth/normal pre-pass and AO). */
+  /** GTAO, AO layer (c) of PLAN §5.4 (0 = off, else GTAO resolution scale; reads the scene pass's depth/normal MRT). */
   gtao: number;
 }
 

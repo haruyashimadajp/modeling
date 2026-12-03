@@ -1,13 +1,14 @@
 // Scene assembly from CityData: chunk meshes, water, backdrop.
 
 import * as THREE from 'three/webgpu';
+import type { Node, UniformNode } from 'three/webgpu';
 import type { CityData } from '../gen/types';
 import { createBlockoutMaterial } from '../materials/blockout';
 import { createUberMaterial } from '../materials/uber';
-import type { MaterialTextures } from '../materials/textures';
+import { LAYER, type MaterialTextures } from '../materials/textures';
 import { createBackdrop } from './backdrop';
-import { positionWorld, cameraPosition, normalize, dot, float, pow, mix, vec3, screenUV, length, smoothstep } from 'three/tsl';
-import { rainRipple } from '../materials/rain';
+import { positionWorld, cameraPosition, normalize, dot, float, pow, mix, vec2, vec3, screenUV, length, texture, int } from 'three/tsl';
+import { rainRipple, footprint } from '../materials/rain';
 import { reflector } from './ReflectorNodeRZ.js';
 
 export interface CityScene {
@@ -20,7 +21,7 @@ export function buildCityScene(
   city: CityData,
   reflectionScale: number,
   tex: MaterialTextures | null,
-  time: { value: number },
+  time: UniformNode<"float", number>,
   pomSteps = 0,
   debugWeather = false,
 ): CityScene {
@@ -46,7 +47,7 @@ export function buildCityScene(
     group.add(mesh);
     meshes.push(mesh);
   }
-  // Water surfaces (flooded courtyard). Phase 2/4 add ripples and SSR; for now a dark glossy sheet.
+  // Water surfaces (flooded courtyard): planar reflection wobbled by rain ripples (rain.ts).
   for (let i = 0; i < city.water.length; i += 5) {
     const [x0, z0, x1, z1, y] = city.water.subarray(i, i + 5);
     let waterMat: THREE.Material = new THREE.MeshStandardNodeMaterial({ color: new THREE.Color(0.006, 0.008, 0.01), roughness: 0.08, metalness: 0 });
@@ -60,9 +61,17 @@ export function buildCityScene(
       const fres = pow(float(1).sub(dot(v, vec3(0, 1, 0)).clamp(0, 1)), 4);
       // Rain on the flood: the same drop ripples as the puddles (rain.ts) wobble the mirror lookup and catch a faint
       // sheen on the ring crests, so the pool reads as water being rained on rather than black glass.
-      // Faded over a longer range than the puddles: at the courtyard's 8-25 m the rings are a shimmer, not detail.
-      const rg = rainRipple(positionWorld.xz, time as never).mul(smoothstep(32.0, 6.0, length(positionWorld.sub(cameraPosition))));
-      refl.uvNode = screenUV.flipX().add(rg.mul(0.006));
+      // Rings fade per layer once they drop below ~4 px (footprint). Beyond that the rain shows as a filtered
+      // disturbance: two drifting samples of the macro layer's noise (mipmapped, so it cannot alias) wobble the lookup.
+      const rg = rainRipple(positionWorld.xz, time, footprint(positionWorld.xz));
+      let wob: Node<"vec2"> = vec2(0, 0);
+      if (tex) {
+        const t = time.mul(0.05);
+        const n1 = texture(tex.albedo, positionWorld.xz.div(1.7).add(vec2(t, t.mul(0.6)))).depth(int(LAYER.MACRO)).ga;
+        const n2 = texture(tex.albedo, positionWorld.xz.div(1.1).sub(vec2(t.mul(0.7), t))).depth(int(LAYER.MACRO)).ga;
+        wob = n1.add(n2).sub(1);
+      }
+      refl.uvNode = screenUV.flipX().add(rg.mul(0.006)).add(wob.mul(0.004));
       const crest = length(rg).mul(fres.mul(0.7).add(0.3));
       // Dirty flood water: dark, slightly murky reflection.
       // Unlit: the mirror already carries every light's highlight; an analytic GGX lobe on top doubled them

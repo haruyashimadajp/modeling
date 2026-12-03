@@ -1,19 +1,23 @@
 // Rain-drop ripples, shared by the uber material's puddles and the planar flood water so both are rained on alike.
 // Expanding rings in two jittered grids (6 and 8.3 cells per metre, ~10 cm rings); each cell is live for only
 // ~35 % of its cycles (a fresh hash per cycle), so the surface shows scattered drops instead of a stamped pattern.
-// Faded out with distance: past ~8 m individual rings would only alias.
+// Each layer fades out where its ring wavelength (1.9 / 1.4 cm) drops below ~4 pixels (footprint `fp`, metres per
+// pixel, taken by the caller in uniform control flow), and rings fade before they reach their cell's border.
 
 import * as TSL from 'three/tsl';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type N = any;
-const { Fn, vec2, float, int, uint, hash, floor, fract, length, max, sin, exp, abs, smoothstep, select, positionWorld, cameraPosition } = TSL as any;
+const TAU = 6.283185307179586;
+const { Fn, vec2, float, int, uint, hash, floor, fract, length, max, min, sin, exp, abs, smoothstep, select, fwidth, positionWorld, cameraPosition } = TSL as any;
 
-/** Gradient (tangent-plane xy, metres) of the ripple height field at p (metres) and time t (s). Unscaled. */
-export const rainRipple = Fn(([p, t]: [N, N]) => {
+/** Gradient (tangent-plane xy) of the ripple height field at p (metres), time t (s), footprint fp (m/px). Unscaled. */
+export const rainRipple = Fn(([p, t, fp]: [N, N, N]) => {
   let g: N = vec2(0, 0);
   for (let k = 0; k < 2; k++) {
-    const q: N = p.mul(k === 0 ? 6.0 : 8.3).add(vec2(k * 0.37, k * 0.71));
+    const cells = k === 0 ? 6.0 : 8.3;
+    const q: N = p.mul(cells).add(vec2(k * 0.37, k * 0.71));
+    const resolved: N = float(1).sub(smoothstep(0.25, 0.5, fp.div(TAU / 55 / cells)));
     const c: N = floor(q);
     const f: N = fract(q);
     const cx: N = uint(int(c.x));
@@ -29,11 +33,15 @@ export const rainRipple = Fn(([p, t]: [N, N]) => {
     const d: N = length(dv);
     const r: N = ph.mul(0.5);
     const ring: N = sin(d.sub(r).mul(55)).mul(exp(abs(d.sub(r)).mul(-18))).mul(float(1).sub(ph).mul(float(1).sub(ph)))
-      .mul(float(1).sub(smoothstep(0.35, 0.5, d))).mul(select(live, float(1), float(0)));
+      .mul(float(1).sub(smoothstep(0.35, 0.5, d))).mul(select(live, float(1), float(0))).mul(resolved)
+      .mul(smoothstep(0.0, 0.08, min(min(f.x, float(1).sub(f.x)), min(f.y, float(1).sub(f.y)))));
     g = g.add(dv.div(max(d, 0.001)).mul(ring));
   }
   return g;
 });
 
-/** 1 near the camera, 0 beyond ~9 m (rings would alias). */
+/** Pixel footprint (metres per pixel) of planar coordinates p in metres; call in uniform control flow. */
+export const footprint = (p: N): N => max(fwidth(p).x, fwidth(p).y);
+
+/** 1 near the camera, 0 beyond ~9 m (puddle rings: keeps the effect local). */
 export const rippleFade = (): N => smoothstep(9.0, 4.5, length(positionWorld.sub(cameraPosition)));

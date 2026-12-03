@@ -44,6 +44,9 @@ export interface MaterialTextures {
 }
 
 const TAU = 6.283185307179586;
+/** Select in uniform flow (WGSL select()): plain select() compiles to if/else and regenerates shared operands
+ *  (Worley results here) in every branch. See uber.ts pick(). */
+const sel = (c: N, a: N, b: N): N => select(c, a, b).uniformFlow();
 
 // ---------------------------------------------------------------------------------------------------------------
 // Periodic noise (2D). p is in lattice units; `period` lattice cells span the tile.
@@ -118,8 +121,8 @@ function worley(uv: N, period: number, seed: number): N {
       const pt = vec2(float(dx).add(h1.mul(0.8).add(0.1)), float(dy).add(h2.mul(0.8).add(0.1)));
       const d = pt.sub(f).length();
       const closer = d.lessThan(f1);
-      f2 = select(closer, f1, min(f2, d));
-      id = select(closer, h1, id);
+      f2 = sel(closer, f1, min(f2, d));
+      id = sel(closer, h1, id);
       f1 = min(f1, d);
     }
   }
@@ -160,7 +163,7 @@ function concrete(uv: N): Surface {
   const mottle = fbm(uv, 3, 5, 1);
   const fine = fbm(uv, 24, 3, 2);
   const w = worley(uv, 40, 3);
-  const pore = smoothstep(0.07, 0.015, w.x).mul(select(w.z.greaterThan(0.7), float(1), float(0)));
+  const pore = smoothstep(0.07, 0.015, w.x).mul(sel(w.z.greaterThan(0.7), float(1), float(0)));
   const crack = cracks(uv, 4, 4, 0.05, 0.18).mul(0.8);
   // Formwork: panel joints every 1/4 tile vertically, 1/2 horizontally; tie holes on a grid.
   const joint = max(smoothstep(0.004, 0.0015, gridDist(uv.y, 4)), smoothstep(0.004, 0.0015, gridDist(uv.x, 2)));
@@ -194,7 +197,7 @@ function plaster(uv: N): Surface {
 
 function asphalt(uv: N): Surface {
   const w = worley(uv, 56, 21);
-  const stone = smoothstep(0.42, 0.25, w.x).mul(select(w.z.greaterThan(0.45), float(1), float(0)));
+  const stone = smoothstep(0.42, 0.25, w.x).mul(sel(w.z.greaterThan(0.45), float(1), float(0)));
   const fine = fbm(uv, 48, 2, 22);
   const patch = smoothstep(0.15, 0.2, fbm(uv, 2, 3, 23)); // repair patches: blacker, smoother
   const crack = cracks(uv, 5, 24, 0.07, 0.3);
@@ -231,12 +234,12 @@ function mosaic(uv: N): Surface {
   const h2 = latticeHash(cell.x, cell.y, 42);
   const jd = min(gridDist(uv.x, n), gridDist(uv.y, n)).mul(n); // 0..0.5 within a tile
   const grout = smoothstep(0.1, 0.06, jd);
-  const missing = select(h2.lessThan(0.025), float(1), float(0));
+  const missing = sel(h2.lessThan(0.025), float(1), float(0));
   const c1 = vec3(0.09, 0.28, 0.26);
   const c2 = vec3(0.36, 0.5, 0.44);
   const c3 = vec3(0.6, 0.6, 0.56);
   const c4 = vec3(0.07, 0.11, 0.24);
-  const col = select(h.lessThan(0.45), c1, select(h.lessThan(0.75), c2, select(h.lessThan(0.93), c3, c4)));
+  const col = sel(h.lessThan(0.45), c1, sel(h.lessThan(0.75), c2, sel(h.lessThan(0.93), c3, c4)));
   const tile = col.mul(float(0.85).add(h2.mul(0.3)));
   const groutC = vec3(0.22, 0.22, 0.2).mul(float(1).add(fbm(uv, 8, 2, 43).mul(0.2)));
   const surf = mix(tile, groutC, grout);
@@ -297,20 +300,20 @@ function rubble(uv: N): Surface {
   const big = worley(uv, 5, 81);
   const small = worley(uv, 17, 84);
   const useSmall = big.y.sub(big.x).lessThan(0.22); // the gaps between big chunks are filled with small debris
-  const f1 = select(useSmall, small.x, big.x);
-  const edgeD = select(useSmall, small.y.sub(small.x), big.y.sub(big.x).mul(1.0));
-  const id = select(useSmall, small.z, big.z);
+  const f1 = sel(useSmall, small.x, big.x);
+  const edgeD = sel(useSmall, small.y.sub(small.x), big.y.sub(big.x).mul(1.0));
+  const id = sel(useSmall, small.z, big.z);
   const edge = smoothstep(0.1, 0.0, edgeD);
   const fine = fbm(uv, 32, 3, 82);
   const kind = fract(id.mul(13.7));
-  const col = select(kind.lessThan(0.5), vec3(0.3, 0.29, 0.27), select(kind.lessThan(0.7), vec3(0.46, 0.44, 0.4),
-    select(kind.lessThan(0.85), vec3(0.32, 0.15, 0.1), vec3(0.14, 0.135, 0.13))));
+  const col = sel(kind.lessThan(0.5), vec3(0.3, 0.29, 0.27), sel(kind.lessThan(0.7), vec3(0.46, 0.44, 0.4),
+    sel(kind.lessThan(0.85), vec3(0.32, 0.15, 0.1), vec3(0.14, 0.135, 0.13))));
   const rebar = smoothstep(0.985, 0.995, latticeHash(floor(uv.x.mul(64)), floor(uv.y.mul(64)), 83));
-  const dome = float(1).sub(f1.mul(select(useSmall, float(1.1), float(0.8))));
+  const dome = float(1).sub(f1.mul(sel(useSmall, float(1.1), float(0.8))));
   return {
     albedo: col.mul(float(0.85).add(id.mul(0.3)).add(fine.mul(0.08))).mul(float(1).sub(edge.mul(0.3))).add(vec3(0.12, 0.04, 0.0).mul(rebar)),
     rough: float(0.93),
-    height: clamp(dome.mul(select(useSmall, float(0.45), float(0.9))).add(fine.mul(0.05)), 0, 1),
+    height: clamp(dome.mul(sel(useSmall, float(0.45), float(0.9))).add(fine.mul(0.05)), 0, 1),
     cavity: float(1).sub(edge.mul(0.6)),
   };
 }

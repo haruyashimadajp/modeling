@@ -2,17 +2,18 @@
 // (matId, ao, alive, sky) selects a row of the material table, which picks a baked texture-array layer, tile size,
 // tint and wetness response. Box (dominant-axis) mapping in world space: no UVs needed.
 //
-// Layers on top of the texture: anti-repetition (second rotated sample blended by a macro mask), weathering
-// (AO grime, base-of-wall grime, rain streaks below slab edges, rust, moss in dead zones), wetness (darkening,
-// roughness drop, puddles with animated ripple normals), and procedural windows with interior mapping on
-// facade materials (rooms lit or dark by zone; curtains, blinds, silhouettes; broken/boarded in dead zones).
+// Layers on top of the texture: anti-repetition (a grid-aligned shifted second sample picked by a macro mask),
+// weathering (AO grime, wall-base and storey-line dirt, soot, rain streaks from sills and slab edges, stains, paint
+// fade, rust, moss in dead zones), wetness (darkening, roughness drop, puddles with rain ripples from rain.ts), and
+// procedural windows with interior mapping on facade materials (rooms and shops lit or dark by zone; curtains,
+// blinds, silhouettes; broken/boarded/shuttered states). See pick() for the shader-structure rule.
 
 import * as THREE from 'three/webgpu';
 import * as TSL from 'three/tsl';
 import { MAT, MAT_COUNT } from '../gen/types';
 import { LAYER, type MaterialTextures } from './textures';
 import { sampleAO } from './ao';
-import { rainRipple, rippleFade } from './rain';
+import { rainRipple, rippleFade, footprint } from './rain';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type N = any;
@@ -23,13 +24,13 @@ const {
 } = TSL as any;
 const TAU_ = 6.283185307179586;
 /**
- * Branchless select for non-trivial operands. TSL compiles select() into if/else blocks, and a shared node first
- * built inside a branch is regenerated in every branch and again for every material output (colour, roughness,
- * normal, emissive, MRT): the shader had grown to 12k lines with ~340 texture fetches for ~15 distinct ones.
- * mix() keeps both operands in the enclosing scope, where they are built once and reused. Use select() only for
- * constant or trivially cheap operands (or where the unpicked operand could be NaN/inf).
+ * Select in uniform flow (r187 `select().uniformFlow()`: a WGSL select() ternary). Plain TSL select() compiles to
+ * if/else blocks, and a shared node first built inside a branch is regenerated in every branch and again for every
+ * material output (colour, roughness, normal, emissive, MRT): the shader had grown to 12k lines with ~340 texture
+ * fetches for ~15 distinct ones. Rule: any select whose operands are not constants or trivially cheap uses pick(),
+ * and If() bodies only reference cheap nodes (anything heavy is computed before, or applied after, the branch).
  */
-const pick = (c: N, a: N, b: N): N => mix(b, a, float(c));
+const pick = (c: N, a: N, b: N): N => select(c, a, b).uniformFlow();
 
 /**
  * Minimum roughness for analytic (punctual) light speculars. The scene's point lights stand in for area sources
@@ -97,7 +98,7 @@ const ROWS: Record<number, Row> = {
 export interface UberOptions {
   tex: MaterialTextures;
   /** Simulation time (s) for ripples. */
-  time: { value: number };
+  time: THREE.UniformNode<"float", number>;
   /** Parallax occlusion mapping steps (0 = off; High 8, Photo 16). */
   pomSteps?: number;
   /** Debug view of the weathering masks (?debugweather=1): r streaks, g grime, b stains. */
@@ -169,18 +170,32 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   // pixel (derivatives jump at occlusion edges) and the triplanar fetches sit inside a branch.
   const gX: N = dFdx(uv1);
   const gY: N = dFdy(uv1);
+  // Anti-repetition: a second sample of the same tile at the same scale (feature size stays constant), shifted by
+  // an offset hashed per 3x3-tile block (block rows staggered by 1.5 tiles so the borders don't form a lattice).
+  // Offsets are multiples of (1/2, 1/4) tile, so every layer's grid (formwork joints, paving, mosaic, corrugation)
+  // stays aligned while the noise content differs. A macro mask picks the variant; the blend fades out at block
+  // borders, where the offset changes. Blocks come from the un-parallaxed uv (POM moves < 1 cm).
+  const macro: N = texture(ALB, uvW.div(24)).depth(int(LAYER.MACRO));
+  const uvB: N = vec2(uv1.x.add(fract(floor(uv1.y.div(3)).mul(0.5)).mul(3)), uv1.y).div(3);
+  const blk: N = floor(uvB);
+  const bh: N = hash(uint(int(blk.x)).mul(uint(1103515245)).bitXor(uint(int(blk.y)).mul(uint(2654435761))).add(uint(int(layer)).mul(uint(97))));
+  const off2: N = vec2(floor(bh.mul(2)).mul(0.5), floor(fract(bh.mul(7.7)).mul(3)).add(1).mul(0.25));
+  const fb: N = fract(uvB);
+  const blkFade: N = smoothstep(0.0, 0.08, min(min(fb.x, float(1).sub(fb.x)), min(fb.y, float(1).sub(fb.y))));
+  const wRep: N = smoothstep(0.42, 0.58, macro.r).mul(blkFade);
   const steps = o.pomSteps ?? 0;
   if (steps > 0) {
-    // Parallax occlusion mapping on the detail height (b): linear search into a 3 cm relief (scaled by the
-    // material's normal strength), unrolled so every sample stays in uniform control flow, then a secant step.
+    // Parallax occlusion mapping on the detail height (b): linear search, unrolled so every sample stays in uniform
+    // control flow, then a secant step. It searches the dominant anti-repetition variant's heights.
     const Vv: N = normalize(cameraPosition.sub(pw));
     const vz: N = max(dot(Vv, Nax), 0.25);
     // Relief depth per material (rubble chunks deep, paving joints ~1.5 cm, mosaic grout a few mm), faded out
-    // past ~12 m where it is sub-pixel anyway (saves the taps' effect, not their cost: the loop is unrolled).
+    // past ~12 m where it is sub-pixel anyway (the loop is unrolled, so this saves the effect, not the taps).
     const relief: N = select(id.equal(int(MAT.RUBBLE)), float(0.07), select(id.equal(int(MAT.PAVING)), float(0.015),
       select(id.equal(int(MAT.CORRUGATED)), float(0.025), select(id.equal(int(MAT.TILE)).or(id.equal(int(MAT.FACADE_TILE))), float(0.004), float(0.02)))));
     const depthM: N = relief.mul(smoothstep(12.0, 5.0, length(cameraPosition.sub(pw))));
     const dir: N = vec2(dot(Vv, T), dot(Vv, B)).div(vz).mul(depthM.div(rowA.y));
+    const offP: N = pick(wRep.greaterThan(0.5), off2, vec2(0, 0));
     let prevD: N = float(0);
     let prevH: N = float(0); // (layer depth - surface depth) at the previous step; < 0 above the surface
     let hitUV: N = uv1.sub(dir);
@@ -188,7 +203,7 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
     for (let i = 1; i <= steps; i++) {
       const d = i / steps;
       const uvi: N = uv1.sub(dir.mul(d));
-      const sd: N = float(1).sub(texture(DET, uvi).depth(layer).grad(gX, gY).b); // surface depth 0..1
+      const sd: N = float(1).sub(texture(DET, uvi.add(offP)).depth(layer).grad(gX, gY).b); // surface depth 0..1
       const diff: N = float(d).sub(sd);
       const hitNow: N = done.not().and(diff.greaterThanEqual(0));
       // Secant between the previous (above) and current (below) sample.
@@ -201,44 +216,38 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
     }
     uv1 = pick(rowA.w.greaterThan(0.3), hitUV, uv1);
   }
-  // Anti-repetition: a second sample of the same tile at the same scale (feature size stays constant), shifted by
-  // an offset hashed per 3x3-tile block. Offsets are multiples of (1/2, 1/4) tile, so every layer's grid (formwork
-  // joints, paving, mosaic, corrugation) stays aligned while the noise content differs. A macro mask picks the
-  // variant; the blend fades out at block borders, where the offset changes.
-  const macro: N = texture(ALB, uvW.div(24)).depth(int(LAYER.MACRO));
-  const blk: N = floor(uv1.div(3));
-  const bh: N = hash(uint(int(blk.x)).mul(uint(1103515245)).bitXor(uint(int(blk.y)).mul(uint(2654435761))).add(uint(int(layer)).mul(uint(97))));
-  const uv2: N = uv1.add(vec2(floor(bh.mul(2)).mul(0.5), floor(fract(bh.mul(7.7)).mul(3)).add(1).mul(0.25)));
-  const fb: N = fract(uv1.div(3));
-  const blkFade: N = smoothstep(0.0, 0.08, min(min(fb.x, float(1).sub(fb.x)), min(fb.y, float(1).sub(fb.y))));
-  const wRep: N = smoothstep(0.42, 0.58, macro.r).mul(blkFade);
+  const uv2: N = uv1.add(off2);
   const A0: N = mix(texture(ALB, uv1).depth(layer).grad(gX, gY), texture(ALB, uv2).depth(layer).grad(gX, gY), wRep);
   const D0: N = mix(texture(DET, uv1).depth(layer).grad(gX, gY), texture(DET, uv2).depth(layer).grad(gX, gY), wRep);
   // Triplanar blend where the surface is oblique (rubble, tilted slabs, stair soffits): the box mapping above
   // covers axis-aligned faces (almost all of the city) with one projection; oblique fragments blend all three.
   // Detail normals are blended in world space and re-expressed in the dominant frame (T, B) used downstream.
+  // The six gradients are declared as vars before the branch: TSL builds a node where it is first referenced, so
+  // without toVar() the dFdx/dFdy would land inside the (non-uniform) If.
   const w4: N = an.mul(an).mul(an.mul(an));
   const w3: N = w4.div(w4.x.add(w4.y).add(w4.z));
   const oblique: N = max(w3.x, max(w3.y, w3.z)).lessThan(0.96);
   const uvX: N = vec2(pw.z.mul(sx.negate()), pw.y).div(rowA.y); // T (0,0,-sx), B (0,1,0)
   const uvY: N = vec2(pw.x, pw.z.mul(sy.negate())).div(rowA.y); // T (1,0,0),   B (0,0,-sy)
   const uvZ: N = vec2(pw.x.mul(sz), pw.y).div(rowA.y); //          T (sz,0,0),  B (0,1,0)
-  const gXx: N = dFdx(uvX), gXy: N = dFdy(uvX), gYx: N = dFdx(uvY), gYy: N = dFdy(uvY), gZx: N = dFdx(uvZ), gZy: N = dFdy(uvZ);
-  const tA = (uv: N, gx: N, gy: N): N => texture(ALB, uv).depth(layer).grad(gx, gy);
-  const tD = (uv: N, gx: N, gy: N): N => texture(DET, uv).depth(layer).grad(gx, gy);
+  const tA = (uv: N, g: N): N => texture(ALB, uv).depth(layer).grad(g.xy, g.zw);
+  const tD = (uv: N, g: N): N => texture(DET, uv).depth(layer).grad(g.xy, g.zw);
+  const grads = (): N[] => [vec4(dFdx(uvX), dFdy(uvX)).toVar(), vec4(dFdx(uvY), dFdy(uvY)).toVar(), vec4(dFdx(uvZ), dFdy(uvZ)).toVar()];
   const A: N = Fn(() => {
+    const [gx, gy, gz] = grads();
     const r: N = A0.toVar();
     If(oblique, () => {
-      r.assign(tA(uvX, gXx, gXy).mul(w3.x).add(tA(uvY, gYx, gYy).mul(w3.y)).add(tA(uvZ, gZx, gZy).mul(w3.z)));
+      r.assign(tA(uvX, gx).mul(w3.x).add(tA(uvY, gy).mul(w3.y)).add(tA(uvZ, gz).mul(w3.z)));
     });
     return r;
   })();
   const D: N = Fn(() => {
+    const [gx, gy, gz] = grads();
     const r: N = D0.toVar();
     If(oblique, () => {
-      const dx: N = tD(uvX, gXx, gXy);
-      const dy: N = tD(uvY, gYx, gYy);
-      const dz: N = tD(uvZ, gZx, gZy);
+      const dx: N = tD(uvX, gx);
+      const dy: N = tD(uvY, gy);
+      const dz: N = tD(uvZ, gz);
       const px: N = vec3(0, 0, sx.negate()).mul(dx.r.mul(2).sub(1)).add(vec3(0, 1, 0).mul(dx.g.mul(2).sub(1)));
       const py: N = vec3(1, 0, 0).mul(dy.r.mul(2).sub(1)).add(vec3(0, 0, sy.negate()).mul(dy.g.mul(2).sub(1)));
       const pz: N = vec3(sz, 0, 0).mul(dz.r.mul(2).sub(1)).add(vec3(0, 1, 0).mul(dz.g.mul(2).sub(1)));
@@ -259,6 +268,7 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   // Per-face hue for plaster and tile facades (faded paint / tile colour families).
   const planeKey: N = floor(dot(pw, abs(Nax)).mul(4).add(0.5));
   const faceSeed: N = hash(uint(int(planeKey)).mul(uint(2654435761)).add(uint(select(isX, int(1), int(2)))));
+  const wW: N = mix(float(0.5), float(0.82), fract(faceSeed.mul(7.31))); // upper-floor window width per face
   const pastel: N = select(
     faceSeed.lessThan(0.25), vec3(0.78, 0.62, 0.58), select(faceSeed.lessThan(0.5), vec3(0.6, 0.72, 0.62),
       select(faceSeed.lessThan(0.75), vec3(0.8, 0.76, 0.62), vec3(0.58, 0.64, 0.72))));
@@ -297,8 +307,7 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   const sHalf: N = mix(float(0.12), float(0.33), fract(ch.mul(3.71)));
   const sCtr: N = mix(sHalf, float(1).sub(sHalf), fract(ch.mul(11.3)));
   const prof: N = smoothstep(sHalf, sHalf.mul(0.35), abs(cpx.sub(sCtr)));
-  const wWs: N = mix(float(0.5), float(0.82), fract(faceSeed.mul(7.31))); // upper-floor window width (as below)
-  const underWin: N = isFacade.and(abs(fract(fac.x).sub(0.5)).lessThan(wWs.mul(0.5).add(0.03)));
+  const underWin: N = isFacade.and(abs(fract(fac.x).sub(0.5)).lessThan(wW.mul(0.5).add(0.03)));
   const dSill: N = fract(float(0.3).sub(fract(fac.y))).mul(3); // metres below the sill of the window above
   const dSrc: N = select(underWin, min(dSill, dSlab), dSlab);
   const sLen: N = mix(float(0.5), float(2.8), ch).mul(dead.mul(0.8).add(1));
@@ -308,7 +317,7 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   const bh0: N = hash(uint(int(floor(colX))).mul(uint(668265263)).bitXor(uint(int(floor(by))).mul(uint(374761393))));
   const bh1: N = hash(uint(int(floor(colX))).mul(uint(668265263)).bitXor(uint(int(floor(by).add(1))).mul(uint(374761393))));
   const brk: N = mix(bh0, bh1, smoothstep(0.0, 1.0, fract(by)));
-  const streak: N = select(present, float(1), float(0)).mul(prof).mul(float(1).sub(smoothstep(0.0, sLen, dSrc)))
+  const streak: N = float(present).mul(prof).mul(float(1).sub(smoothstep(0.0, sLen, dSrc)))
     .mul(smoothstep(0.2, 0.55, brk)).mul(smoothstep(0.5, 0.8, side)).mul(smoothstep(0.03, 0.4, ao.sky));
   // Broad water stains: tall soft blotches (the macro layer's streak channel at 24 m: ~0.7 m wide, metres tall).
   const stain: N = smoothstep(0.6, 0.85, macro.g).mul(side).mul(float(0.35).add(dead.mul(0.4)));
@@ -352,9 +361,10 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
 
   // Ripples: rain drops on puddles (shared with the flood water, see rain.ts), faded with distance.
   const rip: N = Fn(() => {
+    const fp: N = footprint(uvW).toVar(); // derivatives before the branch
     const g: N = vec2(0, 0).toVar();
     If(puddle.greaterThan(0.01), () => {
-      g.assign(rainRipple(uvW, time));
+      g.assign(rainRipple(uvW, time, fp));
     });
     return g;
   })().mul(puddle).mul(0.16).mul(rippleFade());
@@ -372,7 +382,6 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   const bayI: N = floor(bayU);
   const floorI: N = floor(floorV);
   const winH: N = hash(uint(int(bayI)).mul(uint(374761393)).add(uint(int(floorI)).mul(uint(668265263))).add(uint(int(planeKey)).mul(uint(2246822519))));
-  const wW: N = mix(float(0.5), float(0.82), fract(faceSeed.mul(7.31)));
   const ground: N = floorI.lessThan(0.5);
   const wHalf: N = select(ground, float(0.46), wW.mul(0.5));
   const sill: N = select(ground, float(0.04), float(0.3));
@@ -510,10 +519,14 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   const sheen: N = float(1).sub(float(isRubble).mul(0.85)).mul(clamp(puddle.add(wet.mul(float(1).sub(roughOut)).mul(0.55).mul(mix(float(0.25), float(1), up))).add(select(inGlass.and(broken.not()).and(shutter.not()), select(ground, float(0.55), float(0.25)), float(0))), 0, 1));
   // b: how much screen-space AO may darken the lit result (emitters keep their full brightness).
   const aoDirect: N = float(1).sub(clamp(dot(emissive, vec3(0.3, 0.5, 0.2)).mul(4), 0, 1));
-  if (o.debugWeather) {
-    m.colorNode = vec4(0, 0, 0, 1);
-    m.emissiveNode = vec3(streak, grime, stain);
-  }
   m.ssrMRT = mrt({ output, refl: vec3(sheen.mul(float(0.35).add(fresnel.mul(0.65))), clamp(roughOut, 0.02, 1), aoDirect) });
+  if (o.debugWeather) {
+    // Masks only: unlit (black, fully rough, no specular), no SSR, no GTAO.
+    m.colorNode = vec4(0, 0, 0, 1);
+    m.roughnessNode = float(1);
+    m.metalnessNode = float(0);
+    m.emissiveNode = vec3(streak, grime, stain);
+    m.ssrMRT = mrt({ output, refl: vec3(0, 1, 0) });
+  }
   return m;
 }

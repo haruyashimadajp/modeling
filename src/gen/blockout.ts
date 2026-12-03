@@ -376,7 +376,9 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     mb.beam([bx, y + 1.95, bz], [bx, y + 1.95, bz + 0.35], 0.02, 0.02, MAT.METAL);
     mb.box(bx - 0.05, y + 1.8, bz + 0.3, bx + 0.05, y + 1.92, bz + 0.4, MAT.EMISSIVE_WARM);
     lights.push({ pos: { x: bx, y: y + 1.75, z: bz + 0.45 }, color: [1.0, 0.68, 0.4], intensity: 5, distance: 10, priority: 3, kind: 'tungsten' });
-    return [bx, y + 1.95, bz + 0.35];
+    // A short mast on the wall (festoon anchor, see rooftopSet): keeps the bulb string above head height.
+    mb.beam([bx + 0.25, y + h0 - 0.3, bz + 0.03], [bx + 0.25, y + 3.2, bz + 0.03], 0.035, 0.035, MAT.METAL);
+    return [bx + 0.25, y + 3.2, bz + 0.03];
   }
 
   /** The rooftop landmark: dressing placed in the view cone from the bridge landing (3-12 m). */
@@ -440,27 +442,39 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     const pole = place(3.6, 1.9, 0.8);
     if (pole) {
       const [qx, qz] = pole;
-      const top: V3 = [qx, y + 2.7, qz];
-      const arm: V3 = [qx + dx * 0.55, y + 2.6, qz + dz * 0.55];
+      const top: V3 = [qx, y + 3.4, qz];
+      const arm: V3 = [qx + dx * 0.55, y + 3.25, qz + dz * 0.55];
       mb.beam([qx, y, qz], top, 0.06, 0.06, MAT.METAL);
       mb.beam(top, arm, 0.04, 0.04, MAT.METAL);
       mb.box(arm[0] - 0.1, arm[1] - 0.16, arm[2] - 0.1, arm[0] + 0.1, arm[1] - 0.04, arm[2] + 0.1, MAT.METAL);
       mb.box(arm[0] - 0.06, arm[1] - 0.24, arm[2] - 0.06, arm[0] + 0.06, arm[1] - 0.16, arm[2] + 0.06, MAT.EMISSIVE_WARM);
       lights.push({ pos: { x: arm[0], y: arm[1] - 0.4, z: arm[2] }, color: [1.0, 0.72, 0.46], intensity: 4.5, distance: 9, priority: 4, kind: 'tungsten' });
-      cb.box(qx - 0.06, y, qz - 0.06, qx + 0.06, y + 2.7, qz + 0.06);
+      cb.box(qx - 0.06, y, qz - 0.06, qx + 0.06, y + 3.4, qz + 0.06);
       if (bracket) {
+        // The span has no collider, so it must stay clear of the walking route (2.3 m headroom within 0.9 m of
+        // it) and of the collapsed tank; otherwise the festoon is left out.
         const n = 8;
-        const sag = 0.55;
-        let prev: V3 = top;
-        for (let k = 1; k <= n; k++) {
-          const t = k / n;
-          const p: V3 = [top[0] + (bracket[0] - top[0]) * t, top[1] + (bracket[1] - top[1]) * t - sag * 4 * t * (1 - t), top[2] + (bracket[2] - top[2]) * t];
-          mb.beam(prev, p, 0.012, 0.012, MAT.METAL);
-          if (k < n) {
-            mb.box(p[0] - 0.035, p[1] - 0.11, p[2] - 0.035, p[0] + 0.035, p[1] - 0.04, p[2] + 0.035, MAT.EMISSIVE_WARM);
-            if (k % 2 === 0) lights.push({ pos: { x: p[0], y: p[1] - 0.2, z: p[2] }, color: [1.0, 0.7, 0.42], intensity: 1.4, distance: 4.5, priority: 2, kind: 'tungsten' });
+        const sag = 0.4;
+        const at = (t: number): V3 => [top[0] + (bracket[0] - top[0]) * t, top[1] + (bracket[1] - top[1]) * t - sag * 4 * t * (1 - t), top[2] + (bracket[2] - top[2]) * t];
+        let clear = true;
+        for (let k = 0; k <= 32 && clear; k++) {
+          const p = at(k / 32);
+          const low = p[1] - 0.15 - y; // bulb bottoms hang ~0.11 m below the wire
+          if (low < 2.3 && nearRoute(p[0], y, p[2], 0.9)) clear = false;
+          // Collapsed tank: tilted box reaching x cx+0.2 +- 1.48, z cz +- 1.1, up to 2.4 m.
+          if (tank && low < 2.55 && Math.abs(p[0] - tank[0] - 0.2) < 1.6 && Math.abs(p[2] - tank[1]) < 1.2) clear = false;
+        }
+        if (clear) {
+          let prev: V3 = top;
+          for (let k = 1; k <= n; k++) {
+            const p = at(k / n);
+            mb.beam(prev, p, 0.012, 0.012, MAT.METAL);
+            if (k < n) {
+              mb.box(p[0] - 0.035, p[1] - 0.11, p[2] - 0.035, p[0] + 0.035, p[1] - 0.04, p[2] + 0.035, MAT.EMISSIVE_WARM);
+              if (k % 2 === 0) lights.push({ pos: { x: p[0], y: p[1] - 0.2, z: p[2] }, color: [1.0, 0.7, 0.42], intensity: 1.4, distance: 4.5, priority: 2, kind: 'tungsten' });
+            }
+            prev = p;
           }
-          prev = p;
         }
       }
     }
