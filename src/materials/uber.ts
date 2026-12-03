@@ -250,7 +250,10 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   const wet: N = clamp(max(ao.sky.mul(mix(float(0.55), float(1), up)), groundWet), 0, 1);
   base = base.mul(mix(float(1), float(1).sub(porosity.mul(0.55)), wet));
   rough = mix(rough, rough.mul(0.3).add(0.05), wet.mul(0.9));
-  const puddleField: N = texture(ALB, uvW.div(7.5)).depth(int(LAYER.MACRO)).a;
+  // Two incommensurate scales (one rotated) so the puddle layout never visibly repeats along an alley.
+  const uvR: N = vec2(uvW.x.mul(0.8).sub(uvW.y.mul(0.6)), uvW.x.mul(0.6).add(uvW.y.mul(0.8)));
+  const puddleField: N = texture(ALB, uvW.div(7.5)).depth(int(LAYER.MACRO)).a.mul(0.62)
+    .add(texture(ALB, uvR.div(17.3).add(vec2(0.37, 0.61))).depth(int(LAYER.MACRO)).a.mul(0.38)).sub(0.5).div(0.73).add(0.5);
   const puddle: N = smoothstep(0.56, 0.64, puddleField.add(float(1).sub(cavity).mul(0.25)).add(float(1).sub(ao.ambient).mul(0.15)))
     .mul(smoothstep(0.92, 0.98, ng.y)).mul(smoothstep(0.35, 0.7, wet));
   base = mix(base, base.mul(0.35), puddle);
