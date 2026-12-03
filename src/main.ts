@@ -38,25 +38,27 @@ async function buildCity(
   canvas: HTMLCanvasElement,
   post: () => PostPipeline,
   renderer: THREE.WebGPURenderer,
-): Promise<Content & { city: CityData; bakeMs?: number }> {
+): Promise<Content & { city: CityData; bakeMs?: number; bakeWaitMs?: number }> {
   const t0 = performance.now();
+  // Procedural material arrays (compute; WebGPU only), baked on the GPU while the worker generates the city.
+  const bake = params.webgl
+    ? Promise.resolve(null)
+    : bakeMaterialTextures(renderer, preset.materialRes, Number(new URLSearchParams(location.search).get('aniso') ?? 8));
   const city = await generateInWorker({ seed: params.seed, backdropDensity: preset.backdropDensity, ao: params.webgl }, (f, label) =>
     setProgress(0.05 + f * 0.85, `generating: ${label}`),
   );
+  const tGen = performance.now();
   setProgress(0.92, 'building scene');
-  console.info(`city seed ${city.seed} hash ${city.hash} generated in ${(performance.now() - t0).toFixed(0)} ms`, city.stats);
+  console.info(`city seed ${city.seed} hash ${city.hash} generated in ${(tGen - t0).toFixed(0)} ms`, city.stats);
   if (city.routeIssues.length) console.warn('route issues', city.routeIssues);
-  // Procedural material arrays (compute; WebGPU only).
-  let tex: MaterialTextures | null = null;
-  if (!params.webgl) {
-    setProgress(0.9, 'baking materials');
-    tex = await bakeMaterialTextures(renderer, preset.materialRes, Number(new URLSearchParams(location.search).get('aniso') ?? 8));
-    console.info(`material bake ${tex.bakeMs} ms at ${tex.size}px x ${LAYER_COUNT} layers`);
-  }
+  const tex: MaterialTextures | null = await bake;
+  /** Load time the bake adds on top of generation (it overlaps the worker). */
+  const bakeWaitMs = Math.round(performance.now() - tGen);
+  if (tex) console.info(`material bake ${tex.bakeMs} ms at ${tex.size}px x ${LAYER_COUNT} layers (waited ${bakeWaitMs} ms after generation)`);
   // AO layer (a): materials read occlusion / rain exposure from the baked volume (through src/materials/ao.ts).
   if (city.aoVolume && !params.webgl) useAOVolume(city.aoVolume);
   const simTime = uniform(0);
-  const cs = buildCityScene(city, preset.planarReflection, tex, simTime);
+  const cs = buildCityScene(city, preset.planarReflection, tex, simTime, preset.pomSteps);
   scene.add(cs.group);
   scene.add(createSky());
   if (!params.webgl) {
@@ -151,6 +153,7 @@ async function buildCity(
     lightCount: pool ? pool.lights.length : cl!.lights.length,
     lightsInView: () => (cl ? cl.countInView(camera) : pool!.lights.length),
     bakeMs: tex?.bakeMs,
+    bakeWaitMs: tex ? bakeWaitMs : undefined,
     update(time: number, dt: number) {
       simTime.value = time;
       if (fixedCam) {
@@ -196,6 +199,9 @@ async function main(): Promise<void> {
     bloom: params.overrides.bloom ?? base.bloom,
     planarReflection: params.overrides.refl ?? base.planarReflection,
     lighting: params.overrides.lights ?? base.lighting,
+    ssr: params.overrides.ssr ?? base.ssr,
+    gtao: params.overrides.gtao ?? base.gtao,
+    pomSteps: params.overrides.pom ?? base.pomSteps,
   };
   if (params.shot) document.body.classList.add('shot');
   if (params.debug) document.body.classList.add('debug');
@@ -229,7 +235,7 @@ async function main(): Promise<void> {
   } else {
     const c = await buildCity(params, preset, scene, camera, renderer.domElement, () => post, renderer);
     content = c;
-    info = { seed: c.city.seed, hash: c.city.hash, view: params.view ?? 'entry', bakeMs: c.bakeMs, ...c.city.stats };
+    info = { seed: c.city.seed, hash: c.city.hash, view: params.view ?? 'entry', bakeMs: c.bakeMs, bakeWaitMs: c.bakeWaitMs, ...c.city.stats };
   }
 
   // eslint-disable-next-line prefer-const
@@ -289,7 +295,7 @@ async function main(): Promise<void> {
         // (a GPU stall then surfaces as a timeout here instead of a hung screenshot).
         renderer.setAnimationLoop(null);
         const shotInfo = {
-          backend, preset: preset.name, frames: clock.frame, hash: info.hash, genMs: info.ms_total, bakeMs: info.bakeMs,
+          backend, preset: preset.name, frames: clock.frame, hash: info.hash, genMs: info.ms_total, bakeMs: info.bakeMs, bakeWaitMs: info.bakeWaitMs,
           tris: renderer.info.render.triangles, draws: renderer.info.render.drawCalls,
           lighting: params.webgl ? 'pool' : preset.lighting, lights: content.lightCount, lightsInView: content.lightsInView?.(),
           compileMs, firstFrameMs: Math.round(timing.first), frameMs: Math.round(timing.avg),

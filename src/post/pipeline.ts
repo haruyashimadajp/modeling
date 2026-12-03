@@ -10,10 +10,12 @@
 import * as THREE from 'three/webgpu';
 import {
   mrt, output, pass, velocity, renderOutput, screenCoordinate, frameId, hash, vec3, vec4, float, uniform,
-  Fn, min, max, mix, select, smoothstep, luminance, uint, normalView, packNormalToRGB, unpackRGBToNormal, vec2, sample,
+  Fn, min, max, mix, select, smoothstep, luminance, uint, normalView, packNormalToRGB, unpackRGBToNormal, sample,
+  builtinAOContext, screenUV,
 } from 'three/tsl';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { ssr } from 'three/addons/tsl/display/SSRNode.js';
+import { ao as gtao } from 'three/addons/tsl/display/GTAONode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import type { Preset } from '../core/presets';
 
@@ -29,6 +31,8 @@ export interface PostOptions {
   exposure: number;
   /** Screen-space reflections for wet ground (0 = off, else resolution scale of the SSR pass). */
   ssr: number;
+  /** GTAO, AO layer (c) of PLAN §5.4 (0 = off, else resolution scale of the depth/normal pre-pass and AO). */
+  gtao: number;
 }
 
 export interface PostPipeline {
@@ -85,6 +89,7 @@ export function postOptionsFromPreset(preset: Preset, toneMapping: THREE.ToneMap
     dither: true,
     exposure: preset.exposure,
     ssr: preset.ssr ? preset.ssrScale : 0,
+    gtao: preset.gtao ? preset.gtaoScale : 0,
   };
 }
 
@@ -150,24 +155,48 @@ export function createPostPipeline(
     const o = state.options;
     disposeOwned();
     const scenePass = pass(scene, camera);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let gtaoTex: any = null;
     currentPass = scenePass;
     owned.push(scenePass);
+    if (o.gtao > 0) {
+      // AO layer (c): GTAO from a cheap depth + view-normal pre-pass (override material, reduced resolution),
+      // applied to every opaque material's indirect light through the built-in AO context (multiplies the
+      // material's own aoNode, which carries layers (a)/(b) via src/materials/ao.ts). TRAA accumulates its noise.
+      const pre = pass(scene, camera);
+      const preMat = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
+      pre.overrideMaterial = preMat;
+      pre.setMRT(mrt({ output: normalView }));
+      pre.setResolutionScale(o.gtao);
+      pre.transparent = false;
+      pre.lighting = new THREE.Lighting();
+      owned.push(pre, preMat);
+      const a = gtao(pre.getTextureNode('depth'), pre.getTextureNode(), camera);
+      a.resolutionScale = 1; // already at the pre-pass resolution
+      a.radius.value = 1.0;
+      a.thickness.value = 1.0;
+      a.samples.value = 12;
+      owned.push(a);
+      const aoTex = a.getTextureNode();
+      gtaoTex = aoTex;
+      scenePass.contextNode = builtinAOContext(mix(float(1), aoTex.sample(screenUV).r, 0.85));
+    }
     // MRT: colour, velocity (TRAA), and for SSR a view normal + (reflectivity, roughness) pair. Materials that
     // want SSR (the uber material) override `refl` through their own mrtNode; everything else reflects nothing.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const outputs: Record<string, any> = { output };
     if (o.taa) outputs.velocity = velocity;
-    if (o.ssr > 0) {
-      outputs.normal = packNormalToRGB(normalView);
-      outputs.refl = vec2(0, 1);
-    }
-    if (o.taa || o.ssr > 0) scenePass.setMRT(mrt(outputs));
-    if (o.ssr > 0) {
-      scenePass.getTexture('normal').type = THREE.UnsignedByteType;
-      scenePass.getTexture('refl').type = THREE.UnsignedByteType;
-    }
+    // refl = (SSR reflectivity, roughness, GTAO weight on the lit result); materials without an override
+    // reflect nothing and take full AO.
+    if (o.ssr > 0) outputs.normal = packNormalToRGB(normalView);
+    if (o.ssr > 0 || o.gtao > 0) outputs.refl = vec3(0, 1, 1);
+    if (o.taa || o.ssr > 0 || o.gtao > 0) scenePass.setMRT(mrt(outputs));
+    if (o.ssr > 0) scenePass.getTexture('normal').type = THREE.UnsignedByteType;
+    if (o.ssr > 0 || o.gtao > 0) scenePass.getTexture('refl').type = THREE.UnsignedByteType;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let color: any = scenePass.getTextureNode('output');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let ssrRGB: any = null;
     if (o.ssr > 0) {
       const refl = scenePass.getTextureNode('refl');
       const nTex = scenePass.getTextureNode('normal');
@@ -183,8 +212,15 @@ export function createPostPipeline(
       s.thickness.value = 0.35;
       s.quality.value = 0.5;
       owned.push(s);
-      color = color.add(s.rgb);
+      ssrRGB = s.rgb;
     }
+    if (gtaoTex) {
+      // Night light is mostly local emitters, so occluding only indirect light (above) barely shows. Also darken
+      // the lit result partially (contact grounding), except on emitters (refl.b).
+      const w = scenePass.getTextureNode('refl').b.mul(0.55);
+      color = vec4(color.rgb.mul(mix(float(1), gtaoTex.sample(screenUV).r, w)), color.a);
+    }
+    if (ssrRGB) color = color.add(ssrRGB);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let hdr: any = color;
     if (o.taa) {
@@ -220,6 +256,7 @@ export function createPostPipeline(
       const n = hash(seed).add(hash(seed.add(uint(1234567)))).sub(1.0);
       ldr = vec4(ldr.rgb.add(vec3(n.div(255.0))), ldr.a);
     }
+    if (gtaoTex && new URLSearchParams(location.search).get('debugao') === '1') ldr = vec4(vec3(gtaoTex.sample(screenUV).r), 1);
     pipeline.outputNode = ldr;
     pipeline.needsUpdate = true;
   }

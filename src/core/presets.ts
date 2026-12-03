@@ -40,6 +40,10 @@ export interface Preset {
   /** SSR pass resolution scale. */
   ssrScale: number;
   gtao: boolean;
+  /** GTAO pre-pass + AO resolution scale. */
+  gtaoScale: number;
+  /** Parallax occlusion mapping steps in the uber material (0 = off). */
+  pomSteps: number;
   grade: boolean;
   grain: boolean;
 }
@@ -69,6 +73,8 @@ const low: Preset = {
   ssr: true,
   ssrScale: 0.5,
   gtao: true,
+  gtaoScale: 0.5,
+  pomSteps: 0,
   grade: true,
   grain: false,
 };
@@ -95,6 +101,7 @@ const high: Preset = {
   resolutionScale: 1,
   targetPixels: 2560 * 1440,
   ssrScale: 0.75,
+  pomSteps: 8,
   minResolutionScale: 0.6,
   // Pool size only matters with ?lights=pool or on the WebGL2 fallback (forward lights are unrolled into every lit
   // shader; ~100+ stalls). The default is clustered lighting with every generated light live.
@@ -117,6 +124,8 @@ export const PHOTO: Preset = {
   shadowMapSize: 4096,
   planarReflection: 1,
   materialRes: 2048,
+  gtaoScale: 1,
+  pomSteps: 16,
 };
 
 export const PRESETS: Record<PresetName, Preset> = { low, medium, high };

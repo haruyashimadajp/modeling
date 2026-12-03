@@ -20,11 +20,12 @@ export function buildCityScene(
   reflectionScale: number,
   tex: MaterialTextures | null,
   time: { value: number },
+  pomSteps = 0,
 ): CityScene {
   const group = new THREE.Group();
   group.name = 'city';
   // Uber material when the baked texture arrays exist (WebGPU); flat blockout palette on the WebGL2 fallback.
-  const material = tex ? createUberMaterial({ tex, time }) : createBlockoutMaterial();
+  const material = tex ? createUberMaterial({ tex, time, pomSteps }) : createBlockoutMaterial();
   const meshes: THREE.Mesh[] = [];
   for (const c of city.chunks) {
     const g = new THREE.BufferGeometry();

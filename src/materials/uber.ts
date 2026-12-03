@@ -18,7 +18,7 @@ type N = any;
 const {
   Fn, attribute, uniformArray, texture, vec2, vec3, vec4, float, int, uint, hash, mix, smoothstep, fract,
   floor, abs, max, min, clamp, sin, dot, normalize, cross, select, length, pow, exp, positionWorld, normalWorld,
-  cameraPosition, cameraViewMatrix, If, mrt, output,
+  cameraPosition, cameraViewMatrix, If, mrt, output, bool,
 } = TSL as any;
 const TAU_ = 6.283185307179586;
 
@@ -58,13 +58,15 @@ const ROWS: Record<number, Row> = {
   [MAT.FACADE_CONCRETE]: { layer: LAYER.CONCRETE, tile: 2.4, tint: E(0.86, 0.85, 0.83), porosity: 0.85 },
   [MAT.FACADE_PLASTER]: { layer: LAYER.PLASTER, tile: 2.4, tint: E(1, 1, 1), porosity: 0.8 },
   [MAT.FACADE_TILE]: { layer: LAYER.MOSAIC, tile: 1.2, tint: E(1, 1, 1), porosity: 0.25 },
-  [MAT.PAINTED_WALL]: { layer: LAYER.PLASTER, tile: 2.4, tint: E(0.66, 0.72, 0.64), porosity: 0.3 },
+  [MAT.PAINTED_WALL]: { layer: LAYER.PLASTER, tile: 2.4, tint: E(0.66, 0.72, 0.64), porosity: 0.3, normal: 0.6 },
 };
 
 export interface UberOptions {
   tex: MaterialTextures;
   /** Simulation time (s) for ripples. */
   time: { value: number };
+  /** Parallax occlusion mapping steps (0 = off; High 8, Photo 16). */
+  pomSteps?: number;
 }
 
 /**
@@ -124,7 +126,35 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   const T: N = select(isY, vec3(1, 0, 0), select(isX, vec3(0, 0, sx.negate()), vec3(sz, 0, 0)));
   const B: N = cross(Nax, T);
   const uvW: N = vec2(dot(pw, T), dot(pw, B)); // metres in the face plane
-  const uv1: N = uvW.div(rowA.y);
+  let uv1: N = uvW.div(rowA.y);
+  const steps = o.pomSteps ?? 0;
+  if (steps > 0) {
+    // Parallax occlusion mapping on the detail height (b): linear search into a 3 cm relief (scaled by the
+    // material's normal strength), unrolled so every sample stays in uniform control flow, then a secant step.
+    const Vv: N = normalize(cameraPosition.sub(pw));
+    const vz: N = max(dot(Vv, Nax), 0.25);
+    const depthM: N = float(0.03).mul(rowA.w);
+    const dir: N = vec2(dot(Vv, T), dot(Vv, B)).div(vz).mul(depthM.div(rowA.y));
+    let prevD: N = float(0);
+    let prevH: N = float(0); // (layer depth - surface depth) at the previous step; < 0 above the surface
+    let hitUV: N = uv1.sub(dir);
+    let done: N = bool(false);
+    for (let i = 1; i <= steps; i++) {
+      const d = i / steps;
+      const uvi: N = uv1.sub(dir.mul(d));
+      const sd: N = float(1).sub(texture(DET, uvi).depth(layer).b); // surface depth 0..1
+      const diff: N = float(d).sub(sd);
+      const hitNow: N = done.not().and(diff.greaterThanEqual(0));
+      // Secant between the previous (above) and current (below) sample.
+      const t: N = prevH.negate().div(max(diff.sub(prevH), 1e-4));
+      const dHit: N = mix(prevD, float(d), clamp(t, 0, 1));
+      hitUV = select(hitNow, uv1.sub(dir.mul(dHit)), hitUV);
+      done = done.or(hitNow);
+      prevD = float(d);
+      prevH = diff;
+    }
+    uv1 = select(rowA.w.greaterThan(0.3), hitUV, uv1);
+  }
   // Anti-repetition: a second sample at a non-integer scale and offset, blended by a macro mask.
   const macro: N = texture(ALB, uvW.div(24)).depth(int(LAYER.MACRO));
   const uv2: N = uv1.mul(0.413).add(vec2(0.31, 0.17)).add(vec2(uv1.y.mul(0.07), 0));
@@ -324,6 +354,8 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   // SSR weight for the post pipeline: puddles mirror-like, wet ground and glass a fresnel-ish sheen, dry
   // surfaces nothing. `output` is listed so a render without a pass MRT (the planar reflector) keeps its colour.
   const sheen: N = clamp(puddle.add(wet.mul(float(1).sub(roughOut)).mul(0.55)).add(select(inGlass.and(broken.not()), float(0.25), float(0))), 0, 1);
-  m.ssrMRT = mrt({ output, refl: vec2(sheen.mul(float(0.35).add(fresnel.mul(0.65))), clamp(roughOut, 0.02, 1)) });
+  // b: how much screen-space AO may darken the lit result (emitters keep their full brightness).
+  const aoDirect: N = float(1).sub(clamp(dot(emissive, vec3(0.3, 0.5, 0.2)).mul(4), 0, 1));
+  m.ssrMRT = mrt({ output, refl: vec3(sheen.mul(float(0.35).add(fresnel.mul(0.65))), clamp(roughOut, 0.02, 1), aoDirect) });
   return m;
 }

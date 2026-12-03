@@ -158,17 +158,19 @@ function concrete(uv: N): Surface {
 }
 
 function plaster(uv: N): Surface {
-  const flakeN = fbm(uv, 5, 5, 11);
-  const flake = smoothstep(0.32, 0.36, flakeN); // paint gone -> rough render underneath
+  // Paint loss in sparse small patches (not continents), hairline cracks; height relief kept shallow so the
+  // normal map doesn't outline every patch like a contour map.
+  const flakeN = fbm(uv, 6, 5, 11).add(fbm(uv, 20, 2, 15).mul(0.25));
+  const flake = smoothstep(0.44, 0.47, flakeN); // paint gone -> rough render underneath
   const fine = fbm(uv, 32, 3, 12);
-  const crack = smoothstep(0.988, 0.998, float(1).sub(abs(fbm(uv, 3, 4, 13)))).mul(0.6);
-  const paint = float(0.62).add(fbm(uv, 2, 3, 14).mul(0.05));
-  const under = float(0.3).add(fine.mul(0.05));
+  const crack = smoothstep(0.994, 0.999, float(1).sub(abs(fbm(uv, 3, 4, 13)))).mul(smoothstep(0.0, 0.3, fbm(uv, 2, 2, 16))).mul(0.4);
+  const paint = float(0.62).add(fbm(uv, 2, 3, 14).mul(0.05)).add(fine.mul(0.015));
+  const under = float(0.34).add(fine.mul(0.05));
   return {
-    albedo: vec3(mix(paint, under, flake)).mul(float(1).sub(crack.mul(0.55))),
+    albedo: vec3(mix(paint, under, flake)).mul(float(1).sub(crack.mul(0.45))),
     rough: mix(float(0.62), float(0.92), flake),
-    height: clamp(float(0.6).sub(flake.mul(0.25)).add(fine.mul(0.06)).sub(crack.mul(0.4)), 0, 1),
-    cavity: float(1).sub(max(crack, flake.mul(0.25))),
+    height: clamp(float(0.6).sub(flake.mul(0.07)).add(fine.mul(0.05)).sub(crack.mul(0.12)), 0, 1),
+    cavity: float(1).sub(max(crack, flake.mul(0.15))),
   };
 }
 

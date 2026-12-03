@@ -26,8 +26,8 @@ export interface AppParams {
   tm: 'neutral' | 'neutral-stock' | 'agx' | 'aces';
   /** Shot mode only: let simulation time run (to check TAA under motion). */
   motion: boolean;
-  /** Debug overrides of preset features: ?taa=0, ?bloom=0, ?refl=0. */
-  overrides: { taa?: boolean; bloom?: boolean; refl?: number; lights?: 'pool' | 'clustered' };
+  /** Debug overrides of preset features: ?taa=0, ?bloom=0, ?refl=0, ?ssr=0, ?gtao=0, ?pom=N, ?lights=pool. */
+  overrides: { taa?: boolean; bloom?: boolean; refl?: number; lights?: 'pool' | 'clustered'; ssr?: boolean; gtao?: boolean; pom?: number };
 }
 
 function parseIntSafe(v: string | null, fallback: number): number {
@@ -64,6 +64,9 @@ export function readParams(search: string = window.location.search): AppParams {
     overrides: {
       ...(q.has('taa') ? { taa: flag('taa') } : {}),
       ...(q.has('bloom') ? { bloom: flag('bloom') } : {}),
+      ...(q.has('ssr') ? { ssr: flag('ssr') } : {}),
+      ...(q.has('gtao') ? { gtao: flag('gtao') } : {}),
+      ...(q.has('pom') ? { pom: Math.max(0, Math.min(32, Number(q.get('pom')) | 0)) } : {}),
       ...(q.has('refl') ? { refl: Number(q.get('refl')) || 0 } : {}),
       ...(q.get('lights') === 'pool' || q.get('lights') === 'clustered' ? { lights: q.get('lights') as 'pool' | 'clustered' } : {}),
     },
