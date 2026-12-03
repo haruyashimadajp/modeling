@@ -333,6 +333,69 @@ cluster assignment simulated on the CPU: peak 55-77 lights per cluster at 720p, 
 - [B min, not fixed] lightPool.ts duplicates r187's DynamicLighting / ClusteredLighting WebGL2 path; stats.ts
   overlaps r187's Inspector -> known issues (fallback is Low-only; Inspector belongs to Phase 8).
 
+Art (A): 0 critical, 2 major, 3 minor. Verified fixed: signs paint their walls (courtyard back wall magenta,
+entry cyan/magenta washes), flood water clean (no hidden-light glints, no doubled highlights), collapse slabs
+level with neighbouring facades and lamp pools ~4.8:1 against slabs, Low reflection crisp; no leaks found.
+- [A maj] "Phantom bulbs": point lights with no visible source became mirror pinpoints on shopfront glass
+  (roughness 0.05), shutters and puddles -> the uber material's lighting model floors the roughness of analytic
+  light speculars at 0.35 (`DIRECT_MIN_ROUGHNESS`, a cheap stand-in for sphere-light lobe widening); SSR, the
+  planar reflector and the env map keep the real roughness. Shopfront spill lights moved inside the shops
+  (0.5 m behind the facade, 2.4 m up), so N.L < 0 on the glass.
+- [A maj] Neon points 0.5-0.6 m off glossy surfaces read as false emitters (dead blade faces, window panes, wet
+  rubble) -> same roughness floor; dead sign faces use the rough metal material instead of glass.
+- [A min] Collapse lamps few/small on some seeds -> floors stratified (one lamp per sixth of the section), placed
+  0.3-1.2 m from the cut, 0.2 m shade; floodlights 4 -> 2.5.
+- [A min] Tall blades lit as a round blob -> two lights per face above 2.5 m.
+- [A min] Phase 2 fill warm and ~45% higher -> environment intensity 1.0 -> 0.7 (hemisphere stays blue-black).
+- [A, Phase 2 notes] puddle GGX + SSR double highlights -> covered by the roughness floor; SSR showing backdrop
+  windows on a vertical wall -> SSR weight on vertical non-glass surfaces scaled by 0.25.
+
+## Phase 2: materials, weathering, wetness
+
+### What was built
+- **Compute-baked texture arrays** (`src/materials/textures.ts`): 11 layers (concrete, plaster, asphalt, paving,
+  mosaic, painted metal, rust, corrugated, rubble, tarp, macro) baked at load by TSL compute into two
+  StorageArrayTextures with mipmaps: albedo (rgb = sqrt albedo, a = roughness) and detail (rg normal, b height,
+  a cavity). Periodic gradient noise / fbm / Worley written in TSL (r187's noise isn't tileable). 512 px at Low,
+  1024 Medium/High, 2048 Photo. `?scene=textures` shows the arrays.
+- **Uber material** (`src/materials/uber.ts`): one MeshStandardNodeMaterial for all city geometry, material ID per
+  vertex (`surf.x`) into a uniform table (layer, tile size, roughness, normal strength, tint, porosity, emissive,
+  metalness). Box (dominant-axis) mapping on axis-aligned faces; true triplanar blend (world-space detail normals)
+  only on oblique surfaces (rubble, tilted slabs, stair soffits), branch-gated. Anti-repetition: second sample at a
+  non-integer scale/offset blended by a 24 m macro mask; puddles from two incommensurate (one rotated) scales.
+- **Weathering** reads AO only through `src/materials/ao.ts`: grime in occluded areas and at wall bases, rain
+  streaks from slab edges (stronger in dead zones, scaled by sky exposure), rust on metal from cavities/edges,
+  moss on up-facing surfaces in dead zones. Two-tone institutional paint in the stair core.
+- **Wetness and puddles**: wetness from sky visibility (rain exposure) plus street-level runoff; porosity
+  darkening, roughness drop; puddles in low cavities on flat ground with animated rain ripples (branch-gated).
+- **POM** at High (8 steps) and Photo (16): unrolled linear search on the detail height + secant step, 3 cm relief
+  scaled by the material's normal strength (`?pom=N` to override).
+- **Interior mapping on every facade window** (per-vertex facade coordinates `fac`, ~1.2 m bays): rooms 2 bays x
+  1 floor x 3.6 m, hashed wall colours, floor/ceiling, back-wall furniture and occasional silhouettes, one point
+  lamp per room (tungsten / fluorescent / TV) with inverse-square falloff, Lambert and edge darkening; curtains and
+  blinds in the glass plane; lit fraction from the zone's "alive" value; broken, boarded and shuttered states.
+  Ground floors are shopfronts (tall glazing or shutters). The Phase 1 placeholder shopfront panels are gone.
+- **Reflections**: SSR (r187 SSRNode) for wet ground and glass outside the courtyard, driven by a per-pixel
+  reflectivity/roughness MRT the uber material writes; the flood keeps the planar reflector (unlit mirror +
+  fresnel). Sky environment map (PMREM of the sky dome) for glossy env reflections.
+- **AO, three layers (PLAN §5.4)**: (a) coarse 3D AO + sky-visibility volume (1 m cells over the footprint, 0.5 m
+  occupancy, 16 AO + 10 sky rays per cell) baked in the worker; (b) per-module-variant AO enters through the
+  `surf.y` vertex channel (structure leaves it at 1; Phase 3 modules write it) and multiplies (a); (c) GTAO (r187
+  GTAONode) from a half-resolution depth/normal pre-pass with a cheap override material, applied to indirect light
+  via `builtinAOContext` and, at 55 %, to the lit result except on emitters (night light is mostly local emitters,
+  so indirect-only AO was invisible). `?gtao=0`, `?debugao=1`.
+- **Direct-light roughness floor** (0.35) in the uber material's lighting model: point lights stand in for area
+  sources and otherwise became sourceless pinpoints on glass/puddles (review finding).
+
+### Measured (headless, software WebGPU in this container; seed 1)
+- Material bake: Low 512 px **2.0-2.1 s**, High 1024 px **3.6-3.7 s**. It runs on the GPU while the worker
+  generates, so the load time it adds after generation is **0.24-0.28 s at Low, 1.5-1.7 s at High** (acceptance:
+  <= 3 s). 3 runs Low, 2 High, idle machine.
+- AO volume bake (worker, part of generation): 1.0-1.4 s; full generation 1.4-1.7 s (Node: 1.5-1.8 s).
+- Lights: 214 on seed 1 (224 / 162 on seeds 2 / 3).
+- Frame cost here is dominated by software rasterisation of the uber shader (~12 s per 1280x720 frame at Low,
+  4x less at half resolution) and is meaningless for real GPUs.
+
 ## Decisions
 
 - Headless path is real WebGPU (SwiftShader Vulkan) rather than the WebGL2 fallback, so compute and storage
