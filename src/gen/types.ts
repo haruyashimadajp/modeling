@@ -42,9 +42,14 @@ export const MAT = {
   CABLE: 24,
   /** Moulded plastic (crates, bins, buckets, chairs): one saturated colour per object (stamp tint). */
   PLASTIC: 25,
+  /**
+   * Printed paper (posters, flyers, stickers, cardboard): background colour and print layout from the stamp tint/code
+   * (win.w: tint = bits 0-2, layout seed = bits 3-8), poster-local uv (0-1) in fac.xy (fac.z = 0: not a facade).
+   */
+  PAPER: 26,
 } as const;
 export type MatId = (typeof MAT)[keyof typeof MAT];
-export const MAT_COUNT = 26;
+export const MAT_COUNT = 27;
 
 export interface Rect {
   x0: number;

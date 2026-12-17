@@ -629,20 +629,48 @@ caveat), 3 PASS. Grades: courtyard B, entry B-, market B-, stairwell B-, bridge 
 - Shader check after the fixes: 15 material texture fetches at Low (22 incl. lighting and shadows), ~1.5k lines,
   every dpdx/dpdy/fwidth at function scope.
 
+### Owner audit (01f7443) and Phase 2 close (Part A)
+
+The owner's audit found Phase 2 not closed (P1) and three look problems (P2-P4); owner decisions D1-D9 are recorded
+in PLAN.md (sections and Changelog).
+- A1, GPU timing (2abda58): the overlay's "gpu render" summed every frame since the last timestamp resolve; it is now
+  per frame. `?debug=1` adds a per-pass GPU breakdown (scene, planar reflection, SSR, GTAO, bloom/TRAA, compute) and
+  one-key A/B toggles: P = POM, R = SSR, G = GTAO, M = planar reflection.
+- P2-P4 (db892ad): granite setts (~30-40 cm) with roughness variation and mirror wetness only in puddles and low
+  runoff areas; a bitumen roof membrane (MAT.ROOF) with moss, ponding and debris; the collapsed tank is a cylinder;
+  the entry shopfront glass shows its interior.
+- D8 applied: POM off at High (see the final art review below); `?pom=8` turns it back on.
+
+### Phase 2 final art review (audit round; no further round)
+One fresh art reviewer, read-only, on a D6 render set of a clean db892ad export (960x540: seed 1 all seven views at
+64 frames, seeds 2/3 entry/courtyard/collapse at 24 frames, High courtyard, and the POM A/B pair at High).
+0 critical, 6 major, 7 minor. Grades (seed 1, Low): entry B-, market C+, stairwell C+, courtyard B-, collapse C,
+rooftop C+ (was C), bridge B-. Seeds 2/3: entry B-, courtyard C+, collapse C-. High is visually identical to Low at
+960x540.
+- P2 partly fixed: the sett scale and the mirror extent are fixed; the setts read as clean concrete pavers (uniform
+  rectangles, near-black joints, weak tone variance).
+- P3 fixed for the deck (wet bitumen, laps, ponding, moss); the tank reads as a drum, not a tent, but intact,
+  one-tone and faceted.
+- P4 fixed in identity (reads as a shop interior), below the bar in quality (flat pastel products, no light falloff;
+  every hero shop in the set is the shelving store).
+- POM A/B: no visible difference at walking distance (mean 1.3-1.5/255 against a ~0.75 noise floor; ~1 px joint
+  shifts) -> D8 applied: off at High.
+- No critical findings, so nothing was required before the close. The majors and minors are in Known issues with
+  their phase: facades read dry (rain only on the ground), the flood reads as black glass, shop interiors flat and
+  always the same type, weak contact darkening, setts read as pavers, stairwell has no wear and an untextured landing;
+  minors: faceted one-tone tank, painted-metal chips as polka dots, roof membrane bump reads hammered, concrete
+  orange-peel at 1-3 m, SSR smears/black misses, bare stair-core window interiors, sterile shutters.
+
 ### Acceptance (Phase 2)
 
 1. At Low, all seven views read as wet, weathered concrete, metal, tile and asphalt at night: **partial.** Material
-   identity and wetness read in all seven views (reviewed in rounds 2 and 3); weathering reads on the bridge,
-   collapse and entry facades but stays weak on the rooftop floor, the shutters, the market stalls and the stair
-   core, and moss doesn't read as green under the coloured light. Final shots: `docs/shots/phase-2/`.
-2. Lit windows read as rooms: **pass.** Upper floors (depth, ceiling pools, tubes, curtains) in rounds 2 and 3;
-   shops after the round-3 side-wall fix (verified on the entry view).
-3. No visible texture repetition at 5-30 m: **pass** (rounds 2 and 3; the remaining regular grids are deliberate
-   joints, one borderline case on narrow collapse members).
-4. Load-time bake adds <= 3 s headless: **pass, with the overlap.** 0.05-0.06 s (Low) / 1.26-1.38 s (High) after
-   generation on 4be4d14. The material bake alone takes 2.1-2.3 s (Low) / 3.4-3.5 s (High), so High would be over
-   budget without the overlap with generation; counting the AO volume bake inside generation (1.0-1.4 s, earlier
-   measurement) keeps Low under 3 s and puts High at about 2.3-2.8 s. Software WebGPU only.
+   identity reads in all seven views and the wet ground is the strongest element (final review), but walls and
+   structure read dry, the stairwell is unweathered and the setts read as pavers. Final shots: `docs/shots/phase-2/`
+   (seed 1, Low, 1280x720, from db892ad).
+2. Lit windows read as rooms: **pass** for upper floors; shops read as shops but flat (final review, P4).
+3. No visible texture repetition at 5-30 m: **pass** (rounds 2 and 3, final review).
+4. (Replaced by D5: page load to first frame <= 15 s on an M1 at Medium.) Headless measurement: see the Phase 3
+   section (`loadMs` in the shot stats and `load to first frame` in the console since the Phase 2 close).
 
 ## Decisions
 
@@ -718,3 +746,17 @@ caveat), 3 PASS. Grades: courtyard B, entry B-, market B-, stairwell B-, bridge 
     2/3 (mean luma 17-20): lighting and dressing, Phase 3/6.
   - Tarps unchanged since Phase 1; festoon bulbs read as squares; market stalls are plain boxes (Phase 3 props).
   - Noodle bars are still sparse inside (counter, posters, menu board only).
+- Phase 2 final art review leftovers (audit round), by phase:
+  - Phase 5 (weather): facades and slab cuts read dry; wall wetness follows `ao.sky` (low in alleys) -> drive it
+    from rain exposure with dry shadows under overhangs and wet bands below drip lines.
+  - Phase 4 (light and atmosphere, reflections): flood reads as
+    black glass: shallow-edge transmission, rain-ring normals that drive the reflector offset, debris/oil mask,
+    distance blur. SSR smears on upper glass and black misses in near puddles (confidence fade, sky-glow fallback).
+    Contact darkening weak at object-ground junctions (GTAO weight on up-facing receivers, or a finer near-ground
+    AO layer). Shop interiors flat: in-room light pool and falloff, product depth, glass reflection, per-seed shop
+    type bias.
+  - Phase 3 (props/dressing): stairwell landing untextured and treads pristine; rooftop tank faceted, one-tone,
+    intact; stair-core windows seen from the courtyard show bare planes.
+  - Phase 6 (decay pass): setts read as concrete pavers (vary length per course, tone/hue variance, crown
+    darkening, lighter silt joints, chips); painted-metal chips evenly scattered (edge/AO mask, clusters); roof
+    membrane bump reads hammered; concrete orange-peel at 1-3 m; shutters sterile (slat sheen reads as a radiator).

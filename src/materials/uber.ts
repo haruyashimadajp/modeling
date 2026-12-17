@@ -99,6 +99,7 @@ const ROWS: Record<number, Row> = {
   [MAT.ROOF]: { layer: LAYER.ASPHALT, tile: 2.4, tint: E(1.7, 1.62, 1.55), porosity: 0.55, normal: 0.8 },
   [MAT.CABLE]: { layer: LAYER.PLASTER, tile: 2.4, tint: E(0.035, 0.035, 0.04), rough: 0.6, porosity: 0.15, normal: 0.15 },
   [MAT.PLASTIC]: { layer: LAYER.PLASTER, tile: 1.2, tint: E(1, 1, 1), rough: 0.55, porosity: 0.15, normal: 0.25 },
+  [MAT.PAPER]: { layer: LAYER.PLASTER, tile: 0.8, tint: E(1, 1, 1), rough: 0.8, porosity: 0.9, normal: 0.1 },
 };
 
 export interface UberOptions {
@@ -320,6 +321,43 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
       select(pk_.equal(int(4)), vec3(0.55, 0.55, 0.5), select(pk_.equal(int(5)), vec3(0.6, 0.22, 0.03),
         select(pk_.equal(int(6)), vec3(0.04, 0.3, 0.34), vec3(0.45, 0.1, 0.25))))))));
   base = pick(id.equal(int(MAT.PLASTIC)), plasticCol.mul(mix(float(0.75), float(1.05), dot(A.rgb, vec3(0.33)))), base);
+  // Printed paper (posters, flyers, stickers, cardboard). Background colour from the tint index; the layout seed
+  // picks a header block, text lines of random length with glyph gaps, and sometimes a photo panel. Poster-local
+  // uv in fac.xy. Litter (uv 0) shows only the background (the bottom-left margin is always blank).
+  const isPaper: N = id.equal(int(MAT.PAPER));
+  const lay: N = code.shiftRight(int(3)).bitAnd(int(63));
+  const pu: N = fac.x.clamp(0, 1);
+  const pv: N = fac.y.clamp(0, 1);
+  const paperBg: N = select(pk_.equal(int(0)), vec3(0.62, 0.6, 0.52), select(pk_.equal(int(1)), vec3(0.7, 0.58, 0.12),
+    select(pk_.equal(int(2)), vec3(0.68, 0.3, 0.42), select(pk_.equal(int(3)), vec3(0.3, 0.55, 0.6),
+      select(pk_.equal(int(4)), vec3(0.36, 0.25, 0.14), select(pk_.equal(int(5)), vec3(0.4, 0.58, 0.32),
+        select(pk_.equal(int(6)), vec3(0.6, 0.1, 0.07), vec3(0.7, 0.7, 0.66))))))));
+  const lh: N = hash(uint(lay).mul(uint(2654435761)));
+  const inkRed: N = lh.lessThan(0.35);
+  const ink: N = select(inkRed, vec3(0.45, 0.03, 0.02), vec3(0.03, 0.03, 0.035));
+  const inMargin: N = pu.greaterThan(0.08).and(pu.lessThan(0.92)).and(pv.greaterThan(0.06)).and(pv.lessThan(0.94));
+  // Header: a solid band with knocked-out glyph blocks.
+  const hdrY0: N = mix(float(0.7), float(0.8), lh);
+  const gx: N = floor(pu.mul(mix(float(5), float(9), fract(lh.mul(7.3)))));
+  const gh: N = hash(uint(gx.add(lay.toFloat().mul(13)).add(200)));
+  const header: N = inMargin.and(pv.greaterThan(hdrY0)).and(gh.greaterThan(0.18));
+  // Body text: lines every 0.06 with a random length; glyph gaps along each line.
+  const ln: N = floor(pv.div(0.06));
+  const lnh: N = hash(uint(ln.add(lay.toFloat().mul(31)).add(500)));
+  const glyph: N = hash(uint(floor(pu.mul(28)).add(ln.mul(57)).add(lay.toFloat().mul(7))));
+  const text: N = inMargin.and(pv.lessThan(hdrY0.sub(0.06))).and(pv.greaterThan(0.12)).and(fract(pv.div(0.06)).lessThan(0.42))
+    .and(pu.lessThan(mix(float(0.35), float(0.92), lnh))).and(glyph.greaterThan(0.22));
+  // Photo panel (half the layouts): a dark smudge block with a colour cast, replacing the upper text.
+  const hasPic: N = fract(lh.mul(3.7)).lessThan(0.5);
+  const pic: N = hasPic.and(inMargin).and(pv.greaterThan(0.38)).and(pv.lessThan(hdrY0.sub(0.05)));
+  const picCol: N = mix(vec3(0.05, 0.05, 0.06), paperBg.mul(0.5), smoothstep(0.3, 0.8, A.r));
+  let paperCol: N = paperBg;
+  paperCol = select(text, mix(paperBg, ink, 0.85), paperCol);
+  paperCol = select(pic, picCol, paperCol);
+  paperCol = select(header, ink, paperCol);
+  // Age: sun and rain bleach some sheets toward grey; grime from the albedo layer.
+  paperCol = mix(paperCol, vec3(dot(paperCol, vec3(0.33))).mul(0.9), fract(lh.mul(11.1)).mul(0.5));
+  base = pick(isPaper, paperCol.mul(mix(float(0.7), float(1.0), dot(A.rgb, vec3(0.33)))), base);
   // Two-tone institutional paint: darker glossier dado on the lower 1.1 m of every floor (stair core).
   const dado: N = id.equal(int(MAT.PAINTED_WALL)).and(fract(pw.y.div(3)).lessThan(0.37)).and(side.greaterThan(0.5));
   base = pick(dado, base.mul(vec3(0.42, 0.55, 0.45)), base);

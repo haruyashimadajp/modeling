@@ -3,7 +3,7 @@
 // ColliderBuilder emits a triangle soup for the collision BVH. Both are plain arrays: worker friendly.
 
 import type { ChunkData, Vec3 } from './types';
-import { CHUNK, CHUNK_Y } from './types';
+import { CHUNK, CHUNK_Y, MAT } from './types';
 
 const FAR = 48;
 import { dhypot, dsin, dcos } from './dmath';
@@ -70,8 +70,12 @@ const mm = (v: number) => Math.max(0, Math.min(65535, Math.round(v * 1000)));
 export const OBJ = {
   WINDOW: 1, SHOPFRONT: 2, SIGN: 3, AC: 4, PIPE: 5, CONDUIT: 6, JUNCTION: 7, METERS: 8, VENT: 9, DISH: 10, LAMP: 11,
   CAGE: 12, LAUNDRY: 13, AWNING: 14, SHUTTER_BOX: 15, BOARDS: 16, BARS: 17, CABLE: 18, CLUTTER: 19, POLE: 20, PROP: 21,
-  STALL: 22, RAIL: 23, RUBBLE: 24, FIXTURE: 25,
+  STALL: 22, RAIL: 23, RUBBLE: 24, FIXTURE: 25, POSTER: 26, LITTER: 27, TANK: 28, ANTENNA: 29, LADDER: 30, REBAR: 31,
+  MAILBOX: 32, PLANT: 33, BIKE: 34, TARP: 35, BULBS: 36, GRATE: 37, HOSE: 38, FURNITURE: 39,
 } as const;
+
+/** Stamp code for printed paper (MAT.PAPER): tint 0-7 in bits 0-2, layout seed 0-63 in bits 3-8. */
+export const paperCode = (tint: number, layout: number) => (tint & 7) | ((layout & 63) << 3);
 
 export class MeshBuilder {
   private chunks = new Map<string, Acc>();
@@ -204,6 +208,16 @@ export class MeshBuilder {
     }
     a.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
     this.quads++;
+  }
+
+  /**
+   * A printed paper sheet (poster, flyer, sticker): centre c, right/up unit axes R/Up in its plane, normal n, size
+   * w x h (m). Poster-local uv (0-1) goes to fac.xy for the print layout (MAT.PAPER, uber.ts).
+   */
+  paper(c: V3, R: V3, Up: V3, n: V3, w: number, h: number, code: number, ao = 1): void {
+    const P = (u: number, v: number): V3 => [c[0] + R[0] * u + Up[0] * v, c[1] + R[1] * u + Up[1] * v, c[2] + R[2] * u + Up[2] * v];
+    const a: CellAttr = { cw: 0, ch: 0, win: [0, 0, 0, code], wab: [0, 0, 0] };
+    this.cellQuad([P(-w / 2, -h / 2), P(w / 2, -h / 2), P(w / 2, h / 2), P(-w / 2, h / 2)], n, MAT.PAPER, [[0, 0], [1, 0], [1, 1], [0, 1]], a, ao, true);
   }
 
   /** Raw triangle (CCW seen from the normal side); non-facade. */

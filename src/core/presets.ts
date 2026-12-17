@@ -101,7 +101,9 @@ const high: Preset = {
   resolutionScale: 1,
   targetPixels: 2560 * 1440,
   ssrScale: 0.75,
-  pomSteps: 8,
+  // D8: off at High. The A/B pair (?pom=0 vs 8 steps, market and entry) showed no visible difference at walking
+  // distance (Phase 2 final art review). ?pom=8 turns it on for the owner's per-pass check (key P toggles it).
+  pomSteps: 0,
   minResolutionScale: 0.6,
   // Pool size only matters with ?lights=pool or on the WebGL2 fallback (forward lights are unrolled into every lit
   // shader; ~100+ stalls). The default is clustered lighting with every generated light live.

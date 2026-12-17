@@ -8,9 +8,9 @@
 // modules (junction boxes, meters, vents, lamps), clutter and cables into the detail layer, which the renderer hides
 // beyond a distance. Thin geometry (cables, bars, rails) never enters the AO-volume occluders.
 
-import { OBJ, type ColliderBuilder, type MeshBuilder, type Template, type V3 } from './builder';
+import { OBJ, paperCode, type ColliderBuilder, type MeshBuilder, type Template, type V3 } from './builder';
 import {
-  GEOM_RANGE, STYLE, WS, dirNormal, facePoint, routeDistance, uSign,
+  GEOM_RANGE, STYLE, WS, dirNormal, facePoint, recessDepth, routeDistance, uSign,
   type Cell, type FacadeFace, type Reservation,
 } from './facade';
 import type { Circulation, Layout, Light, Rect } from './types';
@@ -37,6 +37,7 @@ export interface DressStats {
   pipes: number;
   cables: number;
   clutter: number;
+  litter: number;
   /** Near-route cells that still hold an empty disc of ~2 m² after dressing. */
   blankCells: number;
   libraryVariants: number;
@@ -72,7 +73,7 @@ export function dress(ctx: DressContext): DressStats {
   const t0 = Date.now();
   const lib: Library = buildLibrary();
   const libraryMs = Date.now() - t0;
-  const stats: DressStats = { modules: 0, pipes: 0, cables: 0, clutter: 0, blankCells: 0, libraryVariants: lib.variants, libraryMs, tris: {} };
+  const stats: DressStats = { modules: 0, pipes: 0, cables: 0, clutter: 0, litter: 0, blankCells: 0, libraryVariants: lib.variants, libraryMs, tris: {} };
   let tLast = mb.triCount();
   const lap = (k: string) => {
     const n = mb.triCount();
@@ -347,10 +348,14 @@ export function dress(ctx: DressContext): DressStats {
         if (u < 0.88 && !g) return { t: lib.dish, kind: OBJ.DISH, y: c.y0 + 1.2 };
         return { t: lib.vent[1], kind: OBJ.VENT, y: c.y0 + 1.2 };
       };
-      const tries = dRoute < 12 ? 4 : h(19) < 0.12 ? 1 : 0;
+      // Right beside the route at street level the wall is read at arm's length (PLAN §3.4: 30 objects within 5 m):
+      // fill down to ~1 m² discs there.
+      const dense = dRoute < 5 && c.band === 'ground';
+      const tries = dense ? 7 : dRoute < 12 ? 4 : h(19) < 0.12 ? 1 : 0;
+      const minBlank = dense ? 0.55 : 0.8;
       for (let k = 0; k < tries; k++) {
         const bp = dRoute < 12 ? blankPoint(f, c, signs) : { a: am, y: ym, d: 9 };
-        if (!bp || bp.d < 0.8) break;
+        if (!bp || bp.d < minBlank) break;
         const m = small(k);
         let placed = false;
         for (const [da, dy] of [[0, 0], [0.3, 0], [-0.3, 0], [0, 0.4], [0, -0.4], [0.5, 0.3], [-0.5, -0.3]]) {
@@ -375,6 +380,44 @@ export function dress(ctx: DressContext): DressStats {
           c.mods.push(r);
         }
       }
+      // Posters and flyers (detail layer): overlapping clusters at eye height on street-level walls near the route,
+      // and pasted over closed shutters. Every sheet is a readable object (PLAN §3.4).
+      if (dRoute < 7 && c.band === 'ground') {
+        const { U } = axes(f);
+        const us = uSign(f.dir);
+        const sheets = (ca: number, cy: number, z: number, n: number, k0: number, spreadA: number, spreadY: number) => {
+          for (let k = 0; k < n; k++) {
+            const q = (j: number) => h(k0 + k * 9 + j);
+            const sz = q(0);
+            const [pw, ph] = sz < 0.3 ? [0.21, 0.3] : sz < 0.5 ? [0.3, 0.42] : sz < 0.65 ? [0.15, 0.1] : sz < 0.85 ? [0.18, 0.5] : [0.42, 0.3];
+            const da = (q(1) - 0.5) * spreadA;
+            const dy = (q(2) - 0.5) * spreadY;
+            const roll = (q(3) - 0.5) * 0.14;
+            const cr = dcos(roll);
+            const sr = dsin(roll);
+            const R: V3 = [U[0] * cr, sr, U[2] * cr];
+            const Up: V3 = [-U[0] * sr, cr, -U[2] * sr];
+            const ctr = P(ca + us * da, cy + dy, z + 0.004 + k * 0.003);
+            mb.detail(() => mb.paper(ctr, R, Up, N, pw, ph, paperCode(Math.floor(q(4) * 8), Math.floor(q(5) * 64))));
+            mb.obj(OBJ.POSTER, ctr);
+          }
+        };
+        if (w && c.style === STYLE.SHOPFRONT && c.state === WS.SHUTTER && h(60) < 0.8) {
+          const sa = Math.max(0, (w.a1 - w.a0) - 0.7);
+          sheets(c.cx, c.y0 + 1.45, c.geom ? -recessDepth(c) + 0.01 : 0, 2 + Math.floor(h(61) * 4), 100, sa, 0.5);
+        }
+        let clusters = (c.a1 - c.a0 > 2.2 ? 2 : 1) - (h(62) < 0.2 ? 1 : 0);
+        for (let y = c.y0 + 1.25; y < c.y0 + 2.0 && clusters > 0; y += 0.35) {
+          for (let a = c.a0 + 0.45; a < c.a1 - 0.45 && clusters > 0; a += 0.2) {
+            const r: Reservation = { a0: a - 0.42, a1: a + 0.42, y0: y - 0.42, y1: y + 0.42 };
+            if (!fits(f, c, r, signs, 0.04)) continue;
+            sheets(a, y, 0, 2 + Math.floor(h(63 + clusters) * 4), 200 + clusters * 60, 0.45, 0.35);
+            c.mods.push(r);
+            clusters--;
+          }
+        }
+      }
+
       if (dRoute < 6 && c.y0 < 12) {
         const bp = blankPoint(f, c, signs);
         if (bp && bp.d >= 0.8) stats.blankCells++;
@@ -431,6 +474,40 @@ export function dress(ctx: DressContext): DressStats {
           cb.invisible(() => cb.box(p[0] - R, 0, p[2] - R, p[0] + R, by1, p[2] + R));
           mb.obj(OBJ.CLUTTER, [p[0], by1 * 0.5, p[2]]);
           stats.clutter++;
+        }
+      }
+    }
+  }
+
+  // Small litter along the wall bases near the route: cans, bottles, flattened cardboard, foam boxes (detail layer,
+  // no collider; each one a readable object).
+  {
+    const pool = layout.courtyard.pool;
+    for (const f of faces) {
+      const { U, N } = axes(f);
+      for (const c of f.cells) {
+        if (c.hidden || c.band !== 'ground') continue;
+        const am = (c.a0 + c.a1) / 2;
+        const pc = facePoint(f.dir, f.plane, am, 0, 0.6);
+        if (routeDistance(circ, pc[0], 0.8, pc[2]) > 8) continue;
+        if (rectContains(pool, pc[0], pc[2], 0.6)) continue;
+        const h = (k: number) => hash3f(layout.seed * 17 + f.tower.id, Math.round(am * 100) + (f.dir.charCodeAt(0) << 12), k);
+        const n = 1 + Math.floor(h(1) * 4);
+        for (let k = 0; k < n; k++) {
+          const t = lib.litter[Math.floor(h(10 + k) * lib.litter.length)];
+          const a = c.a0 + 0.15 + h(20 + k) * Math.max(0.01, c.a1 - c.a0 - 0.3);
+          const off = 0.12 + h(30 + k) * h(31 + k) * 0.9;
+          const p = facePoint(f.dir, f.plane, a, 0, off);
+          if (rectContains(layout.market, p[0], p[2], -0.2)) continue;
+          const yaw = h(40 + k) * 6.283;
+          const cy = dcos(yaw);
+          const sy = dsin(yaw);
+          const ex: V3 = [U[0] * cy + N[0] * sy, 0, U[2] * cy + N[2] * sy];
+          const zA: V3 = [-ex[2], 0, ex[0]];
+          const tint = t === lib.litter[2] ? (h(50 + k) < 0.6 ? 4 : 0) : Math.floor(h(50 + k) * 8);
+          mb.detail(() => mb.stamp(t, p, ex, [0, 1, 0], zA, 1, undefined, tint));
+          mb.obj(OBJ.LITTER, [p[0], 0.05, p[2]]);
+          stats.litter++;
         }
       }
     }

@@ -149,6 +149,9 @@ Select with `?preset=low|medium|high`. Photo mode is entered at runtime.
 - Parallax occlusion mapping (D8): always on at Photo (16 steps). At High (8 steps) it stays only if the per-pass GPU
   numbers show it costs ≤ ~10 % of the High frame or an A/B shot pair (`?pom=0` vs default, market and entry) shows a
   visible difference at walking distance; otherwise it is turned off at High. `?pom=0` keeps working.
+  Applied (Phase 2 close): the A/B pair shows no visible difference (final art review: 1.3-1.5/255 mean, ~1 px joint
+  shifts only), so POM is **off at High** by default. If the owner's per-pass numbers (`?preset=high&pom=8`, key P)
+  show it costs ≤ ~10 %, it can go back on (`pomSteps` in presets.ts).
 - **Interior mapping** (fake rooms seen through windows) on all windows. Rooms are lit or dark by zone, and some have curtains or silhouettes. This matters a lot for facades.
 
 ### 5.5 Lighting
@@ -324,6 +327,7 @@ After the Phase 1.5-2 audit (owner decisions D1-D9):
   separately logged reports.
 - D7 (§5.1, §5.2): the generator owns the facade layout (cell grid with sign reservations, windows + state, modules,
   wall); the shader reads per-cell data; irregular grids; real window geometry within ~20 m of the route.
-- D8 (§5.4): POM always on at Photo; at High decided from per-pass GPU numbers and an A/B shot pair.
+- D8 (§5.4): POM always on at Photo; at High decided from per-pass GPU numbers and an A/B shot pair. Applied at
+  the Phase 2 close: off at High (no visible difference in the A/B pair), pending the owner's per-pass check.
 - D9 (§4): performance budgets from Phase 3 on (Medium 60 Hz without drops in entry/market, High ≥ 30 fps in
   courtyard without dynamic resolution); TAAU stays in Phase 8.

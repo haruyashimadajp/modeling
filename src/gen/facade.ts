@@ -16,7 +16,7 @@
 import { Rng, hash3f } from './rng';
 import type { Circulation, Dir, Layout, Tower } from './types';
 import { FLOOR_H, MAT } from './types';
-import type { MeshBuilder, V3 } from './builder';
+import { OBJ, type MeshBuilder, type V3 } from './builder';
 import { cantileverDepth } from './massing';
 import { dhypot } from './dmath';
 
@@ -379,7 +379,7 @@ export function emitFace(mb: MeshBuilder, ctx: FacadeContext, f: FacadeFace, mat
     wallQuad(wa1, c.a1, wy0, wy1);
     // Reveals (layer-b AO: darker deeper in), and the glass plane at the back.
     const shop = c.style === STYLE.SHOPFRONT;
-    const rd = shop ? 0.28 : c.style === STYLE.SMALL ? 0.14 : 0.2;
+    const rd = recessDepth(c);
     const P = (a: number, y: number, off: number) => facePoint(f.dir, f.plane, a, y, off);
     const A = (a: number, y: number): [number, number] => attr(a, y);
     const ca = cellAttr(false);
@@ -390,6 +390,7 @@ export function emitFace(mb: MeshBuilder, ctx: FacadeContext, f: FacadeFace, mat
     quad([P(wa0, wy0, 0), P(wa0, wy1, 0), P(wa0, wy1, -rd), P(wa0, wy0, -rd)], [A(wa0, wy0), A(wa0, wy1), A(wa0, wy1), A(wa0, wy0)], ua, 0.6);
     quad([P(wa1, wy0, 0), P(wa1, wy1, 0), P(wa1, wy1, -rd), P(wa1, wy0, -rd)], [A(wa1, wy0), A(wa1, wy1), A(wa1, wy1), A(wa1, wy0)], [-ua[0], 0, -ua[2]], 0.6);
     wallQuad(wa0, wa1, wy0, wy1, 0.8, true, -rd);
+    mb.obj(shop ? OBJ.SHOPFRONT : OBJ.WINDOW, P(c.cx, (wy0 + wy1) / 2, -rd * 0.5));
     // Projecting sill (not on shopfronts: a low threshold step instead).
     if (!shop) {
       const s0 = P(wa0 - 0.05, wy0 - 0.05, -rd);
@@ -398,6 +399,11 @@ export function emitFace(mb: MeshBuilder, ctx: FacadeContext, f: FacadeFace, mat
     }
   }
   return { windows, geomWindows };
+}
+
+/** Depth of a geometry window's recess (wall plane to glass), m. */
+export function recessDepth(c: Cell): number {
+  return c.style === STYLE.SHOPFRONT ? 0.28 : c.style === STYLE.SMALL ? 0.14 : 0.2;
 }
 
 /**

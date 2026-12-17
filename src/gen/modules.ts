@@ -96,6 +96,17 @@ export interface Library {
   bottles: Template;
   pot: Template;
   chair: Template;
+  /** Small litter (no collider): standing can, can on its side, flattened cardboard, foam box, bottle on its side. */
+  litter: Template[];
+  /** Wall-mounted extras: letterbox bank, fire-hose reel cabinet, drain grate (ground), hanging bicycle. */
+  mailbox: Template;
+  hoseBox: Template;
+  grate: Template;
+  /** Rooftop: water tank on a steel stand, antenna mast, condenser, roof vent cowl. */
+  tank: Template;
+  antenna: Template;
+  condenser: Template;
+  cowl: Template;
   /** Total triangles over all variants and the bake time (stats). */
   variants: number;
 }
@@ -287,5 +298,69 @@ export function buildLibrary(): Library {
     b.box(-0.21, 0.44, -0.21, 0.21, 0.48, 0.21, MAT.PLASTIC);
     b.box(-0.21, 0.48, -0.23, 0.21, 0.85, -0.19, MAT.PLASTIC);
   }, 'ground'));
-  return { ac, acLod, junction, meters, vent, dish, wallLamp, crate, bin, drum, bucket, bag, gas, scooter, bottles, pot, chair, variants };
+  const litter = [
+    v(build((b) => b.cyl([0, 0, 0], [0, 0.12, 0], 0.033, 6, MAT.PLASTIC), 'ground')),
+    v(build((b) => b.cyl([-0.06, 0.033, 0.01], [0.06, 0.03, -0.01], 0.033, 6, MAT.PLASTIC), 'ground')),
+    v(build((b) => b.obox([0, 0.006, 0], [0.97, 0.03, 0.24], [-0.03, 1, 0], [-0.24, 0, 0.97], 0.24, 0.006, 0.18, MAT.PAPER), 'ground')),
+    v(build((b) => {
+      b.box(-0.2, 0, -0.14, 0.2, 0.13, 0.14, MAT.PLASTIC);
+      b.box(-0.2, 0.13, -0.14, 0.2, 0.15, 0.14, MAT.PAPER);
+    }, 'ground')),
+    v(build((b) => {
+      b.cyl([-0.1, 0.035, 0], [0.08, 0.035, 0.02], 0.035, 6, MAT.GLASS);
+      b.cyl([0.08, 0.035, 0.02], [0.15, 0.03, 0.03], 0.013, 5, MAT.GLASS);
+    }, 'ground')),
+  ];
+  const mailbox = v(build((b) => {
+    // Bank of 2 x 3 steel letterboxes with slots and name cards.
+    b.box(-0.36, 0, 0, 0.36, 0.5, 0.12, MAT.METAL);
+    for (let r = 0; r < 2; r++) {
+      for (let k = 0; k < 3; k++) {
+        const x = -0.24 + k * 0.24;
+        const y = 0.13 + r * 0.24;
+        b.box(x - 0.1, y - 0.1, 0.12, x + 0.1, y + 0.1, 0.13, MAT.METAL);
+        b.box(x - 0.06, y + 0.04, 0.13, x + 0.06, y + 0.055, 0.135, MAT.CONCRETE_DARK);
+        b.box(x - 0.05, y - 0.06, 0.13, x + 0.05, y - 0.02, 0.134, MAT.PAPER);
+      }
+    }
+  }, 'wall'));
+  const hoseBox = v(build((b) => {
+    b.box(-0.3, 0, 0, 0.3, 0.7, 0.18, MAT.METAL);
+    b.box(-0.27, 0.03, 0.18, 0.27, 0.67, 0.19, MAT.GLASS);
+    b.cyl([0, 0.38, 0.04], [0, 0.38, 0.15], 0.2, 10, MAT.TARP);
+    b.box(-0.25, 0.62, 0.19, 0.25, 0.66, 0.195, MAT.EMISSIVE_WARM);
+  }, 'wall'));
+  const grate = v(build((b) => {
+    b.box(-0.25, 0, -0.18, 0.25, 0.012, 0.18, MAT.RUST);
+    for (let k = -4; k <= 4; k++) b.box(-0.23, 0.012, k * 0.038 - 0.008, 0.23, 0.02, k * 0.038 + 0.008, MAT.RUST);
+  }, 'ground'));
+  const tank = v(build((b) => {
+    // Cylindrical water tank on a 4-leg steel stand with a ladder rung, inlet and overflow pipes.
+    for (const [x, z] of [[-0.45, -0.45], [0.45, -0.45], [0.45, 0.45], [-0.45, 0.45]] as [number, number][]) b.beam([x, 0, z], [x, 0.9, z], 0.06, 0.06, MAT.RUST);
+    b.box(-0.6, 0.9, -0.6, 0.6, 0.98, 0.6, MAT.RUST);
+    b.cyl([0, 0.98, 0], [0, 2.1, 0], 0.62, 12, MAT.PLASTIC);
+    b.cyl([0, 2.1, 0], [0, 2.2, 0], 0.35, 10, MAT.PLASTIC);
+    b.cyl([0.5, 1.9, 0.3], [0.5, 0.05, 0.3], 0.03, 5, MAT.METAL);
+    b.cyl([-0.55, 1.2, -0.2], [-0.8, 1.2, -0.2], 0.025, 5, MAT.METAL);
+    b.cyl([-0.8, 1.2, -0.2], [-0.8, 0.02, -0.2], 0.025, 5, MAT.METAL);
+  }, 'ground'));
+  const antenna = v(build((b) => {
+    b.cyl([0, 0, 0], [0, 3.2, 0], 0.03, 5, MAT.METAL);
+    for (const [y, l] of [[2.0, 0.9], [2.45, 0.7], [2.85, 0.5]] as [number, number][]) b.cyl([-l / 2, y, 0], [l / 2, y, 0], 0.012, 4, MAT.METAL);
+    b.cyl([0, 2.85, 0], [0, 2.85, 0.6], 0.012, 4, MAT.METAL);
+    for (const a of [0, 2.1, 4.2]) b.cyl([0, 1.6, 0], [dcos(a) * 1.1, 0, dsin(a) * 1.1], 0.006, 3, MAT.METAL, { caps: false });
+  }, 'ground'));
+  const condenser = v(build((b) => {
+    b.box(-0.45, 0.08, -0.3, 0.45, 0.85, 0.3, MAT.METAL);
+    b.cyl([0, 0.85, 0], [0, 0.88, 0], 0.27, 10, MAT.CONCRETE_DARK);
+    b.box(-0.45, 0, -0.32, -0.38, 0.08, 0.32, MAT.RUST);
+    b.box(0.38, 0, -0.32, 0.45, 0.08, 0.32, MAT.RUST);
+    b.cyl([0.45, 0.3, 0.1], [0.75, 0.3, 0.1], 0.03, 5, MAT.CABLE);
+  }, 'ground'));
+  const cowl = v(build((b) => {
+    b.cyl([0, 0, 0], [0, 0.7, 0], 0.11, 8, MAT.METAL);
+    b.cyl([0, 0.7, 0], [0, 0.95, 0], 0.2, 8, MAT.METAL);
+    b.cyl([0, 0.95, 0], [0, 1.0, 0], 0.24, 8, MAT.RUST);
+  }, 'ground'));
+  return { ac, acLod, junction, meters, vent, dish, wallLamp, crate, bin, drum, bucket, bag, gas, scooter, bottles, pot, chair, litter, mailbox, hoseBox, grate, tank, antenna, condenser, cowl, variants };
 }

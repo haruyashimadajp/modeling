@@ -317,7 +317,7 @@ async function main(): Promise<void> {
   await post.compile();
   const compileMs = Math.round(performance.now() - tCompile);
   finishLoading();
-  const timing = { t0: 0, first: 0, mid: 0, avg: 0 };
+  const timing = { t0: 0, first: 0, mid: 0, avg: 0, load: 0 };
   const clock = new Clock(params.shot && !params.motion, params.time, params.shot && params.motion ? 1 / 30 : 0);
   renderer.setAnimationLoop(() => {
     try {
@@ -325,7 +325,13 @@ async function main(): Promise<void> {
       // Headless timing: first frame (pipeline/shader compile) and the average of the second half of the shot.
       const now = performance.now();
       if (clock.frame === 1) timing.t0 = now;
-      if (clock.frame === 2) timing.first = now - timing.t0;
+      if (clock.frame === 2) {
+        timing.first = now - timing.t0;
+        // D5 load target: page navigation start to the first rendered frame (generation, AO volume, material bake,
+        // shader compile and the first frame's pipeline builds), <= 15 s on an M1 at Medium.
+        timing.load = now;
+        console.info(`load to first frame ${Math.round(now)} ms (D5 target <= 15000 ms at Medium on M1)`);
+      }
       if (clock.frame === Math.ceil(params.frames / 2)) timing.mid = now;
       if (clock.frame === params.frames) timing.avg = (now - timing.mid) / Math.max(1, params.frames - Math.ceil(params.frames / 2));
       content.update(clock.time, clock.dt);
@@ -340,7 +346,7 @@ async function main(): Promise<void> {
           backend, preset: preset.name, frames: clock.frame, hash: info.hash, aoHash: info.aoHash, genMs: info.ms_total, bakeMs: info.bakeMs, bakeWaitMs: info.bakeWaitMs,
           tris: renderer.info.render.triangles, draws: renderer.info.render.drawCalls,
           lighting: params.webgl ? 'pool' : preset.lighting, lights: content.lightCount, lightsInView: content.lightsInView?.(),
-          compileMs, firstFrameMs: Math.round(timing.first), frameMs: Math.round(timing.avg),
+          compileMs, firstFrameMs: Math.round(timing.first), loadMs: Math.round(timing.load), frameMs: Math.round(timing.avg),
         };
         const device = (renderer.backend as unknown as { device?: GPUDevice }).device;
         const idle = device ? device.queue.onSubmittedWorkDone() : Promise.resolve();
