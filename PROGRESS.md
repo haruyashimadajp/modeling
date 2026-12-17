@@ -528,6 +528,48 @@ Engineer (B): 0 critical, 2 major, 10 minor.
   node and a redundant select removed.
 - [B min] `?debugweather=1` was still lit -> unlit (rough, non-metal), no SSR, no GTAO.
 
+Art (A), on a clean-export set of 81e5d9f (round-2 engineering fixes included). Criteria: 1 PARTIAL, 2 PASS,
+3 PASS. Grades: courtyard B, entry B-, market B-, stairwell B-, bridge C+, collapse C, rooftop C. 0 critical,
+4 major (N1-N4) plus 5 round-1 items only partly fixed, 5 minor.
+- [A maj, R1 partial] Rain streaks hairline and absent in the alleys; the soot band a ruled stripe; water stains
+  invisible -> rebuilt: soot band depth varies along the wall (value noise every 25 cm); streaks 8-30 cm wide that
+  widen as they run, from slab-edge drip points (one candidate per 45 cm column) and both ends of every window
+  sill, plus a wash under the sill; broken up along their length; longer and denser in dead zones. The debug view
+  showed the main courtyard facade had zero sky visibility in the voxel volume (deep courtyard), which gated every
+  streak off -> facades always carry run-off; only non-facade walls are gated by the sky term. Stains narrower.
+- [A maj, R1 partial] Shutters too dark and uniform, rust invisible -> five brighter paints (grey, green, blue,
+  yellow, oxide red), a ragged rust band on the bottom rail plus rust blotches in two orange-brown tones; less
+  streak and grime darkening.
+- [A maj N1] Purple confetti in the entry foreground puddle. Ripple amplitude 0.16 -> 0.06 and rings fade below
+  ~8 px did not change it: the speckle was SSR's roughness-blurred hit mask on rougher wet ground. -> SSR weight
+  fades out between roughness 0.15 and 0.4 (the analytic specular still shows the wet sheen there), and SSR/GTAO
+  trace a normal pulled 70 % back to the geometric one (8-bit packed full-strength detail normals scattered the
+  half-res rays). Mostly gone; a fringe remains at one puddle edge.
+- [A maj N2] Rooftop floor didn't read as a dead roof -> moss on sky-exposed flat roofs outside dead zones too,
+  lighter and more saturated moss albedo, moss stays matte (no puddles on moss), dried ponding tide-marks and dirt
+  on up faces, a silt ring around puddles. Under the roof's pink sign and warm lamps the moss reads as darker
+  patches rather than green (correct for the light colour); judged again in round 3.
+- [A maj N3] Rust a uniform cheese-grater of pits -> pits only in fbm clusters, each a different size, half as
+  deep; orange run-off streaks down the sheet.
+- [A maj N4] Painted metal polka-dot chips and pale paint -> chips sparser with frayed edges (fine noise), darker
+  base paint, one paint colour per face (green, blue, oxide red, grey) applied in the uber material; the rust in the
+  chips keeps its colour.
+- [A min N5] Plaster flake blotches too contrasty -> paint 0.62/under 0.34 -> 0.56/0.43, softer edge.
+- [A min N6] Every shop a bookshop; curtains and silhouettes in shops; few curtain hues -> three shop kinds
+  (shelving store, drinks shop with lit glass-door coolers, noodle bar with high counter and lit menu board); no
+  curtains, blinds or silhouettes on ground floors; six curtain hues. The first version's shop type was
+  `fract(roomH * 41.7)` and rendered every shop in a view as a store; it is now an independent hash.
+- [A min N7] Flood wobble stair-stepped; reflection ~70 % of the source -> wobble 0.004 -> 0.0025, reflectance
+  0.35-0.85 -> 0.25-0.75 with fresnel.
+- [A min N8] Asphalt bubble-wrap -> aggregate 56 -> 140 cells per tile, stone relief 0.3 -> 0.1.
+- [A, cracks nearly absent] coverage concrete 0.18 -> 0.28, plaster 0.15 -> 0.22.
+- [A, deferred] POM still imperceptible at High in software: relief is per material and faded beyond 12 m; whether
+  it is worth its taps needs real hardware (owner check). Tarps unchanged (Known issues). N9 (seed 2 courtyard
+  rubble a black mass, pre-existing): deferred to the Phase 3 lighting pass. Festoon bulbs reading as squares:
+  minor, deferred (bulb geometry is Phase 3 props).
+- Shader check after the fixes: 15 material texture fetches at Low (unchanged; ~1.5k lines for the whole fragment
+  shader incl. lighting), every dpdx/dpdy/fwidth at function scope. `npm run test:gen` passes on all seeds.
+
 ## Decisions
 
 - Headless path is real WebGPU (SwiftShader Vulkan) rather than the WebGL2 fallback, so compute and storage

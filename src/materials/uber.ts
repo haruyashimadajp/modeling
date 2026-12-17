@@ -20,7 +20,7 @@ type N = any;
 const {
   Fn, attribute, uniformArray, texture, vec2, vec3, vec4, float, int, uint, hash, mix, smoothstep, fract,
   floor, abs, max, min, clamp, sin, dot, normalize, sqrt, cross, select, length, pow, positionWorld, normalWorld,
-  cameraPosition, cameraViewMatrix, If, mrt, output, bool, dFdx, dFdy,
+  cameraPosition, cameraViewMatrix, If, mrt, output, bool, dFdx, dFdy, packNormalToRGB,
 } = TSL as any;
 const TAU_ = 6.283185307179586;
 /**
@@ -121,7 +121,8 @@ class UberMaterial extends THREE.MeshStandardNodeMaterial {
   override setup(builder: N): N {
     const r = builder.renderer;
     const rt = r.getRenderTarget();
-    this.mrtNode = this.ssrMRT && r.getMRT() !== null && rt !== null && rt.textures.length > 0 ? this.ssrMRT : null;
+    // Only into the scene pass with its normal + refl attachments (>= 3 targets; TAA-only MRT has 2).
+    this.mrtNode = this.ssrMRT && r.getMRT() !== null && rt !== null && rt.textures.length >= 3 ? this.ssrMRT : null;
     return super.setup(builder);
   }
 }
@@ -280,6 +281,11 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   let base: N = A.rgb.mul(A.rgb).mul(tint);
   // Tile facades: tone the mosaic towards one colour family per face.
   base = pick(id.equal(int(MAT.FACADE_TILE)), mix(base, vec3(dot(base, vec3(0.33))).mul(pastel.mul(1.4)), 0.6), base);
+  // Painted metal: one paint colour per face (municipal green, faded blue, oxide red, grey); the rust in the chips
+  // (high roughness) keeps its own colour.
+  const metalPaint: N = select(faceSeed.lessThan(0.3), vec3(0.62, 0.85, 0.66), select(faceSeed.lessThan(0.55), vec3(0.6, 0.72, 0.95),
+    select(faceSeed.lessThan(0.75), vec3(0.95, 0.55, 0.45), vec3(0.85, 0.85, 0.85))));
+  base = pick(id.equal(int(MAT.METAL)), base.mul(mix(metalPaint, vec3(1), smoothstep(0.6, 0.8, A.a))), base);
   // Tarps: per-quad colour from a hashed palette.
   const qh: N = hash(uint(int(floor(pw.x.mul(0.25)).add(floor(pw.z.mul(0.45)).mul(97)))));
   const tarpCol: N = select(qh.lessThan(0.3), vec3(0.05, 0.14, 0.34), select(qh.lessThan(0.55), vec3(0.36, 0.05, 0.04),
@@ -299,35 +305,52 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   const floorFrac: N = fract(pw.y.div(3).add(0.06));
   const ledge: N = smoothstep(0.5, 0.0, floorFrac.mul(3)).mul(side).mul(0.22);
   const dSlab: N = float(1).sub(floorFrac).mul(3); // metres below the slab edge above
-  const soot: N = smoothstep(0.6, 0.0, dSlab).mul(side).mul(float(0.25).add(macro.r.mul(0.5))).mul(float(0.45).add(dead.mul(0.55)));
-  // Rain streaks: narrow tracks (6 cm columns, soft profile) hanging from window sills and slab edges, each with
-  // its own length; denser and longer under windows and in dead zones; broken up along their length.
-  const colX: N = uvW.x.div(0.06);
+  // Soot / water band below each slab edge, its depth varying along the wall (value noise every 25 cm) so it hangs
+  // in fingers instead of a ruled stripe.
+  const sx0: N = floor(uvW.x.div(0.25));
+  const sn0: N = hash(uint(int(sx0)).mul(uint(2654435761)).bitXor(uint(int(floor(pw.y.div(3)))).mul(uint(97))));
+  const sn1: N = hash(uint(int(sx0.add(1))).mul(uint(2654435761)).bitXor(uint(int(floor(pw.y.div(3)))).mul(uint(97))));
+  const sootLen: N = mix(float(0.12), float(0.9), mix(sn0, sn1, smoothstep(0.0, 1.0, fract(uvW.x.div(0.25)))));
+  const soot: N = smoothstep(sootLen, 0.0, dSlab).mul(side).mul(float(0.3).add(macro.r.mul(0.5))).mul(float(0.45).add(dead.mul(0.55)));
+  // Rain streaks, readable at 5-30 m: soft tracks 8-30 cm wide that widen as they run down, from slab-edge drip
+  // points (one candidate per 45 cm column) and from both ends of every window sill, plus a short dirty wash under
+  // the sill. Longer and denser in dead zones; broken up along their length; on any wall the rain reaches
+  // (alley walls included), none indoors.
+  const colW = 0.45;
+  const colX: N = uvW.x.div(colW);
   const ch: N = hash(uint(int(floor(colX))).mul(uint(2246822519)).bitXor(uint(int(planeKey)).mul(uint(3266489917))));
   const ch2: N = fract(ch.mul(7.13).add(0.31));
-  const cpx: N = fract(colX);
-  // Each track has its own width (1.5-4 cm) and position inside its column.
-  const sHalf: N = mix(float(0.12), float(0.33), fract(ch.mul(3.71)));
-  const sCtr: N = mix(sHalf, float(1).sub(sHalf), fract(ch.mul(11.3)));
-  const prof: N = smoothstep(sHalf, sHalf.mul(0.35), abs(cpx.sub(sCtr)));
-  const underWin: N = isFacade.and(abs(fract(fac.x).sub(0.5)).lessThan(wW.mul(0.5).add(0.03)));
+  const sHw: N = mix(float(0.04), float(0.15), fract(ch.mul(3.71))).mul(dSlab.mul(0.12).add(1));
+  const sCtr: N = mix(float(0.15), float(colW - 0.15), fract(ch.mul(11.3)));
+  const sProf: N = pow(float(1).sub(smoothstep(0.0, sHw, abs(fract(colX).mul(colW).sub(sCtr)))), 1.5);
+  const sLen: N = mix(float(0.6), float(3.0), ch).mul(dead.mul(0.8).add(1));
+  const slabStreak: N = float(ch2.lessThan(float(0.3).add(dead.mul(0.35)))).mul(sProf).mul(float(1).sub(smoothstep(0.0, sLen, dSlab)));
+  // Sill ends: fac.x is in bays (~1.2 m), fac.y in 3 m floors; the window above has its sill at 0.3 of its floor.
+  const cxB: N = fract(fac.x);
   const dSill: N = fract(float(0.3).sub(fract(fac.y))).mul(3); // metres below the sill of the window above
-  const dSrc: N = select(underWin, min(dSill, dSlab), dSlab);
-  const sLen: N = mix(float(0.5), float(2.8), ch).mul(dead.mul(0.8).add(1));
-  const present: N = ch2.lessThan(select(underWin, float(0.33), float(0.09)).add(dead.mul(0.15)));
+  const dEnd: N = min(abs(cxB.sub(float(0.5).sub(wW.mul(0.5)))), abs(cxB.sub(float(0.5).add(wW.mul(0.5))))).mul(1.2);
+  const wh: N = hash(uint(int(floor(fac.x))).mul(uint(1597334677)).bitXor(uint(int(floor(fac.y.add(0.7)))).mul(uint(3812015801))).add(uint(int(planeKey))));
+  const eHw: N = mix(float(0.05), float(0.14), wh).mul(dSill.mul(0.2).add(1));
+  const eLen: N = mix(float(0.8), float(2.6), fract(wh.mul(5.3))).mul(dead.mul(0.6).add(1));
+  const sillEnd: N = float(isFacade.and(wh.lessThan(float(0.7).add(dead.mul(0.3)))))
+    .mul(pow(float(1).sub(smoothstep(0.0, eHw, dEnd)), 1.5)).mul(float(1).sub(smoothstep(0.0, eLen, dSill)));
+  const sillWash: N = float(isFacade.and(abs(cxB.sub(0.5)).lessThan(wW.mul(0.5)))).mul(float(1).sub(smoothstep(0.0, 0.6, dSill))).mul(0.45);
   // Break-up along each track: 1D value noise per column (cheaper than another array fetch).
   const by: N = pw.y.mul(1.3);
   const bh0: N = hash(uint(int(floor(colX))).mul(uint(668265263)).bitXor(uint(int(floor(by))).mul(uint(374761393))));
   const bh1: N = hash(uint(int(floor(colX))).mul(uint(668265263)).bitXor(uint(int(floor(by).add(1))).mul(uint(374761393))));
   const brk: N = mix(bh0, bh1, smoothstep(0.0, 1.0, fract(by)));
-  const streak: N = float(present).mul(prof).mul(float(1).sub(smoothstep(0.0, sLen, dSrc)))
-    .mul(smoothstep(0.2, 0.55, brk)).mul(smoothstep(0.5, 0.8, side)).mul(smoothstep(0.03, 0.4, ao.sky));
+  const streak: N = max(max(slabStreak, sillEnd), sillWash).mul(mix(float(0.45), float(1), smoothstep(0.15, 0.6, brk)))
+    .mul(smoothstep(0.5, 0.8, side))
+    // Exposure: sky-visible walls, and every facade (deep courtyard walls read ~0 sky in the voxel volume yet still
+    // carry run-off from the storeys above); interiors (painted walls, no facade coordinates) stay clean.
+    .mul(max(smoothstep(0.0, 0.03, ao.sky), float(isFacade)));
   // Broad water stains: tall soft blotches (the macro layer's streak channel at 24 m: ~0.7 m wide, metres tall).
-  const stain: N = smoothstep(0.6, 0.85, macro.g).mul(side).mul(float(0.35).add(dead.mul(0.4)));
+  const stain: N = smoothstep(0.62, 0.85, macro.g).mul(side).mul(float(0.45).add(dead.mul(0.4)));
   const grime: N = clamp(grimeAO.add(grimeBase).add(ledge).add(soot).add(float(1).sub(cavity).mul(0.3)).add(dead.mul(0.12)), 0, 0.85);
   base = mix(base, base.mul(vec3(0.32, 0.29, 0.26)), grime);
-  base = mix(base, base.mul(vec3(0.55, 0.53, 0.5)), stain);
-  base = mix(base, base.mul(vec3(0.36, 0.34, 0.31)), streak.mul(0.9));
+  base = mix(base, base.mul(vec3(0.5, 0.48, 0.45)), stain);
+  base = mix(base, base.mul(vec3(0.4, 0.38, 0.35)), streak);
   rough = mix(rough, rough.mul(0.75), streak);
   // Per-bay paint fade on facades (each bay and floor weathered a little differently).
   const bayH: N = hash(uint(int(floor(fac.x))).mul(uint(374761393)).bitXor(uint(int(floor(fac.y))).mul(uint(1274126177))).add(uint(int(planeKey))));
@@ -339,8 +362,9 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   rough = mix(rough, float(0.88), rustAmt);
   // Moss / green growth on up-facing surfaces, wall bases and the wettest streak zones in dead zones.
   const mossMask: N = smoothstep(0.35, 0.75, macro.b.add(float(1).sub(cavity).mul(0.3)))
-    .mul(max(max(smoothstep(0.55, 0.9, up), grimeBase.mul(0.8)), streak.mul(0.6))).mul(smoothstep(0.25, 0.75, dead)).mul(ao.sky.mul(0.5).add(0.5));
-  base = mix(base, vec3(0.045, 0.075, 0.025).mul(float(0.7).add(macro.r.mul(0.6))), mossMask.mul(0.9));
+    .mul(max(max(smoothstep(0.55, 0.9, up), grimeBase.mul(0.8)), streak.mul(0.6)))
+    .mul(max(smoothstep(0.25, 0.75, dead), up.mul(smoothstep(0.7, 0.95, ao.sky)).mul(smoothstep(2.5, 5.0, pw.y)).mul(0.6))).mul(ao.sky.mul(0.5).add(0.5));
+  base = mix(base, mix(vec3(0.13, 0.24, 0.045), vec3(0.17, 0.2, 0.06), macro.g).mul(float(0.75).add(macro.r.mul(0.5))), mossMask.mul(0.9));
   rough = mix(rough, float(0.92), mossMask);
 
   // ---- wetness and puddles ----
@@ -350,6 +374,10 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   const wet: N = clamp(max(ao.sky.mul(mix(float(0.55), float(1), up)), groundWet), 0, 1);
   base = base.mul(mix(float(1), float(1).sub(porosity.mul(0.55)), wet));
   rough = mix(rough, rough.mul(0.3).add(0.05), wet.mul(0.9));
+  // Moss holds water but doesn't film over: it stays matte, so it reads as growth rather than another puddle.
+  rough = max(rough, mossMask.mul(0.75));
+  // Flat roofs and ledges: dark tide-marks of dried ponding and wind-blown dirt (the stain channel, up faces).
+  base = mix(base, base.mul(vec3(0.5, 0.47, 0.42)), smoothstep(0.5, 0.78, macro.g).mul(up).mul(smoothstep(0.7, 0.95, ao.sky)).mul(0.7));
   // Two incommensurate scales (one rotated) so the puddle layout never visibly repeats along an alley.
   const uvR: N = vec2(uvW.x.mul(0.8).sub(uvW.y.mul(0.6)), uvW.x.mul(0.6).add(uvW.y.mul(0.8)));
   const puddleField: N = texture(ALB, uvW.div(7.5)).depth(int(LAYER.MACRO)).a.mul(0.62)
@@ -357,7 +385,9 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   // No puddles on rubble (its cell-border cavities made tiny neon-catching mirrors); wet rubble stays matte-ish.
   const isRubble: N = id.equal(int(MAT.RUBBLE));
   const puddle: N = smoothstep(0.57, 0.65, puddleField.add(float(1).sub(cavity).mul(0.2)).add(float(1).sub(ao.ambient).mul(0.12)))
-    .mul(smoothstep(0.92, 0.98, ng.y)).mul(smoothstep(0.35, 0.7, wet)).mul(select(isRubble, float(0), float(1)));
+    .mul(smoothstep(0.92, 0.98, ng.y)).mul(smoothstep(0.35, 0.7, wet)).mul(select(isRubble, float(0), float(1))).mul(float(1).sub(mossMask));
+  const rim: N = smoothstep(0.5, 0.57, puddleField).mul(float(1).sub(puddle)).mul(smoothstep(0.92, 0.98, ng.y)).mul(smoothstep(0.35, 0.7, wet));
+  base = mix(base, base.mul(vec3(0.55, 0.5, 0.42)), rim.mul(0.6));
   base = mix(base, base.mul(0.35), puddle);
   rough = mix(rough, float(0.025), puddle);
   rough = pick(isRubble, max(rough, float(0.22)), rough);
@@ -370,7 +400,7 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
       g.assign(rainRipple(uvW, time, fp));
     });
     return g;
-  })().mul(puddle).mul(0.16).mul(rippleFade());
+  })().mul(puddle).mul(0.06).mul(rippleFade());
 
   // ---- normal ----
   const nT: N = D.rg.mul(2).sub(1).mul(rowA.w).mul(float(1).sub(puddle));
@@ -426,21 +456,42 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
       let room: N = select(onBack, wallCol.mul(stripes), select(onY, select(vy.lessThan(0), vec3(0.16, 0.1, 0.06), vec3(0.5, 0.48, 0.45)), wallCol.mul(0.9)));
       const furn: N = onBack.and(hit.y.lessThan(mix(float(0.25), float(0.45), roomH))).and(abs(hit.x.sub(fract(roomH.mul(3.1)))).lessThan(0.22));
       room = pick(furn, room.mul(0.3), room);
-      const sil: N = onBack.and(fract(roomH.mul(29.3)).lessThan(0.07))
+      const sil: N = onBack.and(ground.not()).and(fract(roomH.mul(29.3)).lessThan(0.07))
         .and(length(vec2(hit.x.sub(0.5).mul(2.2), hit.y.sub(0.55))).lessThan(0.28).or(length(vec2(hit.x.sub(0.5).mul(3.0), hit.y.sub(0.86).mul(3.0))).lessThan(0.16)));
       room = pick(sil, vec3(0.005), room);
-      // Shops (ground floor): shelving on the back and side walls, boards every 20 cm with goods between them.
+      // Shops (ground floor), three kinds: general store (shelving), drinks shop (glass-door coolers on the back
+      // wall), noodle bar (high counter, lit menu board).
+      const sType: N = hash(uint(int(roomH.mul(1048576))).mul(uint(2246822519)).add(uint(40503)));
+      const isStore: N = ground.and(sType.lessThan(0.45));
+      const isDrinks: N = ground.and(sType.greaterThanEqual(0.45)).and(sType.lessThan(0.72));
+      const isBar: N = ground.and(sType.greaterThanEqual(0.72));
+      // Shelving on the back and side walls, boards every 20 cm with goods between them.
       const sc: N = select(onBack, hit.x, hit.z);
       const sb: N = fract(hit.y.mul(8));
       const ih: N = hash(uint(int(floor(sc.mul(30)))).mul(uint(9781)).add(uint(int(floor(hit.y.mul(8)))).mul(uint(6271))).add(uint(int(roomH.mul(4096)))));
-      const shelfZone: N = ground.and(onY.not()).and(hit.y.greaterThan(0.28)).and(hit.y.lessThan(0.9));
+      const shelfZone: N = isStore.and(onY.not()).and(hit.y.greaterThan(0.28)).and(hit.y.lessThan(0.9));
       const goods: N = shelfZone.and(sb.greaterThan(0.14)).and(sb.lessThan(mix(float(0.45), float(0.95), ih))).and(ih.greaterThan(0.22));
       const goodsCol: N = select(ih.lessThan(0.45), vec3(0.3, 0.12, 0.07), select(ih.lessThan(0.65), vec3(0.1, 0.17, 0.26),
         select(ih.lessThan(0.85), vec3(0.32, 0.29, 0.17), vec3(0.15, 0.25, 0.13)))).mul(fract(ih.mul(23.1)).mul(0.6).add(0.5));
       room = pick(shelfZone.and(sb.lessThan(0.1)), vec3(0.05, 0.04, 0.03), room);
       room = pick(goods, goodsCol, room);
       // Counter: a dark band across the lower back wall.
-      room = pick(ground.and(onBack).and(hit.y.lessThan(0.28)), vec3(0.06, 0.045, 0.035), room);
+      room = pick(ground.and(onBack).and(hit.y.lessThan(pick(isBar, float(0.36), float(0.28)))), vec3(0.06, 0.045, 0.035), room);
+      // Drinks coolers: three glass doors across the back wall, rows of bottles behind them (emissive, below).
+      const dx: N = fract(hit.x.mul(3));
+      const cooler: N = isDrinks.and(onBack).and(hit.y.greaterThan(0.08)).and(hit.y.lessThan(0.82));
+      const coolerGlass: N = cooler.and(dx.greaterThan(0.06)).and(dx.lessThan(0.94)).and(hit.y.greaterThan(0.11)).and(hit.y.lessThan(0.79));
+      const bh: N = hash(uint(int(floor(hit.x.mul(36)))).mul(uint(7919)).add(uint(int(floor(hit.y.mul(7)))).mul(uint(104729))));
+      const bottle: N = fract(hit.y.mul(7)).lessThan(0.7).and(fract(hit.x.mul(36)).lessThan(0.6));
+      const bottleCol: N = select(bh.lessThan(0.35), vec3(0.9, 0.25, 0.15), select(bh.lessThan(0.6), vec3(0.3, 0.75, 0.35),
+        select(bh.lessThan(0.8), vec3(0.95, 0.75, 0.3), vec3(0.4, 0.55, 0.95))));
+      const coolerEmit: N = pick(bottle, bottleCol.mul(0.55), vec3(0.75, 0.9, 1.0)).mul(0.9);
+      room = pick(cooler, vec3(0.04), room);
+      // Noodle bar: a lit menu board high on the back wall, rows of text.
+      const menu: N = isBar.and(onBack).and(hit.y.greaterThan(0.6)).and(hit.y.lessThan(0.8)).and(abs(hit.x.sub(0.5)).lessThan(0.4));
+      const ch_: N = hash(uint(int(floor(hit.x.mul(60)))).mul(uint(2971)).add(uint(int(floor(hit.y.mul(40)))).mul(uint(5003))).add(uint(int(roomH.mul(4096)))));
+      const txt: N = fract(hit.y.mul(40)).lessThan(0.55).and(ch_.greaterThan(0.35)).and(fract(hit.x.mul(60)).lessThan(0.75));
+      const menuEmit: N = pick(txt, vec3(0.12, 0.05, 0.02), select(fract(roomH.mul(9.1)).lessThan(0.5), vec3(1.0, 0.85, 0.55), vec3(0.95, 0.35, 0.18)).mul(1.3));
       // Light: tungsten / fluorescent / TV (not in shops). Falls off with depth and away from the fixture.
       const lk: N = select(ground, fract(roomH.mul(5.7)).mul(0.84), fract(roomH.mul(5.7)));
       const lightC: N = select(lk.lessThan(0.55), vec3(1.0, 0.66, 0.36), select(lk.lessThan(0.85), vec3(0.68, 0.9, 1.0), vec3(0.3, 0.4, 1.0)));
@@ -464,15 +515,19 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
       const edgeAO: N = smoothstep(0.0, 0.14, eD).mul(0.5).add(0.5);
       const roomLit: N = room.mul(lightC).mul(atten).mul(lambert).mul(edgeAO).mul(select(ground, float(1.25), float(1.0)));
       let interior: N = pick(lit, roomLit, room.mul(0.008));
+      interior = pick(lit.and(coolerGlass), coolerEmit, interior);
+      interior = pick(lit.and(menu), menuEmit, interior);
       // Fluorescent rooms: the tube itself, a bright line on the ceiling.
       const tube: N = fluoro.and(onY).and(vy.greaterThan(0)).and(abs(hit.x.sub(0.5)).lessThan(0.018)).and(hit.z.greaterThan(0.2)).and(hit.z.lessThan(0.75));
       interior = pick(lit.and(tube), lightC.mul(2.2), interior);
       // Curtains / blinds in the glass plane (they glow when the room is lit).
       const cur: N = fract(roomH.mul(11.3));
       const gx: N = cell.x.sub(0.5).div(wHalf).mul(0.5).add(0.5);
-      const curtain: N = cur.lessThan(0.3).and(gx.lessThan(0.28).or(gx.greaterThan(0.72)));
-      const blinds: N = cur.greaterThan(0.3).and(cur.lessThan(0.45)).and(fract(cell.y.mul(36)).lessThan(0.55));
-      const fabric: N = select(cur.lessThan(0.15), vec3(0.4, 0.1, 0.08), vec3(0.42, 0.37, 0.28));
+      const curtain: N = ground.not().and(cur.lessThan(0.3)).and(gx.lessThan(0.28).or(gx.greaterThan(0.72)));
+      const blinds: N = ground.not().and(cur.greaterThan(0.3)).and(cur.lessThan(0.45)).and(fract(cell.y.mul(36)).lessThan(0.55));
+      const fh: N = fract(cur.mul(37.1));
+      const fabric: N = select(fh.lessThan(0.2), vec3(0.4, 0.1, 0.08), select(fh.lessThan(0.4), vec3(0.42, 0.37, 0.28),
+        select(fh.lessThan(0.58), vec3(0.12, 0.2, 0.36), select(fh.lessThan(0.76), vec3(0.18, 0.3, 0.16), select(fh.lessThan(0.9), vec3(0.45, 0.3, 0.1), vec3(0.32, 0.14, 0.3))))));
       interior = pick(curtain, fabric.mul(pick(lit, lightC.mul(0.75), vec3(0.008))), interior);
       interior = pick(blinds, pick(lit, lightC.mul(0.4), vec3(0.008)), interior);
       out.assign(interior);
@@ -485,12 +540,14 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   // Shutters: painted roller slats, a colour per shop, rust blooming from the bottom rail and blotches, dirt
   // splashed up from the street, and the rain streaks from above.
   const shH: N = fract(roomH.mul(17.3));
-  const shCol: N = select(shH.lessThan(0.4), vec3(0.3, 0.31, 0.32), select(shH.lessThan(0.6), vec3(0.15, 0.24, 0.19),
-    select(shH.lessThan(0.8), vec3(0.16, 0.2, 0.3), vec3(0.34, 0.28, 0.17))));
-  const shBot: N = float(1).sub(smoothstep(0.04, 0.3, cell.y));
-  const shRust: N = smoothstep(0.55, 0.85, D.b.mul(0.7).add(macro.r.mul(0.3)).add(shBot.mul(0.4)).add(dead.mul(0.2)));
-  const shutterAlb: N = mix(shCol.mul(shutterStripes), vec3(0.17, 0.07, 0.03), shRust.mul(0.85))
-    .mul(float(1).sub(grime.mul(0.5))).mul(mix(float(1), float(0.45), streak)).mul(mix(float(0.55), float(1), smoothstep(0.04, 0.4, cell.y)));
+  const shCol: N = select(shH.lessThan(0.3), vec3(0.4, 0.4, 0.41), select(shH.lessThan(0.48), vec3(0.22, 0.38, 0.28),
+    select(shH.lessThan(0.66), vec3(0.2, 0.3, 0.45), select(shH.lessThan(0.84), vec3(0.5, 0.42, 0.18), vec3(0.42, 0.16, 0.1)))));
+  const shBot: N = float(1).sub(smoothstep(0.04, 0.18, cell.y));
+  // Rust: a ragged band along the bottom rail plus blotches where the paint has failed (detail cavity + macro).
+  const shRust: N = smoothstep(0.5, 0.75, D.b.mul(0.45).add(macro.r.mul(0.45)).add(shBot.mul(0.55)).add(dead.mul(0.15)));
+  const rustCol: N = mix(vec3(0.3, 0.12, 0.04), vec3(0.2, 0.08, 0.03), macro.g);
+  const shutterAlb: N = mix(shCol.mul(shutterStripes), rustCol, shRust.mul(0.9))
+    .mul(float(1).sub(grime.mul(0.35))).mul(mix(float(1), float(0.6), streak)).mul(mix(float(0.7), float(1), smoothstep(0.03, 0.3, cell.y)));
   const glassRefl: N = vec3(0.05, 0.04, 0.05).mul(fresnel.mul(0.8).add(0.08)).mul(float(1).sub(macro.r.mul(0.5)));
   const winAlb: N = pick(boarded, vec3(0.18, 0.12, 0.07), pick(shutter, shutterAlb, pick(broken, vec3(0.004), glassRefl)));
   const winRough: N = pick(boarded, float(0.9), pick(shutter, mix(float(0.45), float(0.85), shRust), pick(broken, float(1), float(0.05))));
@@ -522,7 +579,14 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   const sheen: N = float(1).sub(float(isRubble).mul(0.85)).mul(clamp(puddle.add(wet.mul(float(1).sub(roughOut)).mul(0.55).mul(mix(float(0.25), float(1), up))).add(select(inGlass.and(broken.not()).and(shutter.not()), select(ground, float(0.55), float(0.25)), float(0))), 0, 1));
   // b: how much screen-space AO may darken the lit result (emitters keep their full brightness).
   const aoDirect: N = float(1).sub(clamp(dot(emissive, vec3(0.3, 0.5, 0.2)).mul(4), 0, 1));
-  m.ssrMRT = mrt({ output, refl: vec3(sheen.mul(float(0.35).add(fresnel.mul(0.65))), clamp(roughOut, 0.02, 1), aoDirect) });
+  // The normal SSR and GTAO trace from: the shading normal pulled 70 % back to the geometric one. Full-strength
+  // detail normals (asphalt aggregate, tile bevels), packed to 8 bits, scattered the half-res SSR rays into
+  // speckled confetti in the puddles; the lit shading keeps the full normal.
+  const nTrace: N = normalize(cameraViewMatrix.mul(vec4(normalize(mix(ng, nOut, 0.3)), 0)).xyz);
+  // SSR only where the surface is glossy enough for a single mirror ray: on rougher wet ground the half-res hit
+  // mask, blurred by roughness, showed as a speckled cloud (entry puddle). Analytic specular still covers it.
+  const sheenG: N = sheen.mul(smoothstep(0.4, 0.15, roughOut));
+  m.ssrMRT = mrt({ output, normal: packNormalToRGB(nTrace), refl: vec3(sheenG.mul(float(0.35).add(fresnel.mul(0.65))), clamp(roughOut, 0.02, 1), aoDirect) });
   if (o.debugWeather) {
     // Masks only: unlit (black, fully rough, no specular), no SSR, no GTAO.
     m.colorNode = vec4(0, 0, 0, 1);

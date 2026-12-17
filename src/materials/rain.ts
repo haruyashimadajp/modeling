@@ -1,7 +1,7 @@
 // Rain-drop ripples, shared by the uber material's puddles and the planar flood water so both are rained on alike.
 // Expanding rings in two jittered grids (6 and 8.3 cells per metre, ~10 cm rings); each cell is live for only
 // ~35 % of its cycles (a fresh hash per cycle), so the surface shows scattered drops instead of a stamped pattern.
-// Each layer fades out where its ring wavelength (1.9 / 1.4 cm) drops below ~4 pixels (footprint `fp`, metres per
+// Each layer fades out where its ring wavelength (1.9 / 1.4 cm) drops below ~8 pixels (footprint `fp`, metres per
 // pixel, taken by the caller in uniform control flow), and rings fade before they reach their cell's border.
 
 import * as TSL from 'three/tsl';
@@ -17,7 +17,7 @@ export const rainRipple = Fn(([p, t, fp]: [N, N, N]) => {
   for (let k = 0; k < 2; k++) {
     const cells = k === 0 ? 6.0 : 8.3;
     const q: N = p.mul(cells).add(vec2(k * 0.37, k * 0.71));
-    const resolved: N = float(1).sub(smoothstep(0.25, 0.5, fp.div(TAU / 55 / cells)));
+    const resolved: N = float(1).sub(smoothstep(0.12, 0.25, fp.div(TAU / 55 / cells)));
     const c: N = floor(q);
     const f: N = fract(q);
     const cx: N = uint(int(c.x));

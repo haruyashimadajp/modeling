@@ -164,7 +164,7 @@ function concrete(uv: N): Surface {
   const fine = fbm(uv, 24, 3, 2);
   const w = worley(uv, 40, 3);
   const pore = smoothstep(0.07, 0.015, w.x).mul(sel(w.z.greaterThan(0.7), float(1), float(0)));
-  const crack = cracks(uv, 4, 4, 0.05, 0.18).mul(0.8);
+  const crack = cracks(uv, 4, 4, 0.05, 0.28).mul(0.8);
   // Formwork: panel joints every 1/4 tile vertically, 1/2 horizontally; tie holes on a grid.
   const joint = max(smoothstep(0.004, 0.0015, gridDist(uv.y, 4)), smoothstep(0.004, 0.0015, gridDist(uv.x, 2)));
   const tie = smoothstep(0.012, 0.006, vec2(gridDist(uv.x, 4), gridDist(uv.y.add(0.125), 4)).length());
@@ -182,11 +182,11 @@ function plaster(uv: N): Surface {
   // Paint loss in sparse small patches (not continents), hairline cracks; height relief kept shallow so the
   // normal map doesn't outline every patch like a contour map.
   const flakeN = fbm(uv, 6, 5, 11).add(fbm(uv, 20, 2, 15).mul(0.25));
-  const flake = smoothstep(0.44, 0.47, flakeN); // paint gone -> rough render underneath
+  const flake = smoothstep(0.43, 0.49, flakeN); // paint gone -> rough render underneath
   const fine = fbm(uv, 32, 3, 12);
-  const crack = cracks(uv, 5, 13, 0.035, 0.15).mul(0.55);
-  const paint = float(0.62).add(fbm(uv, 2, 3, 14).mul(0.05)).add(fine.mul(0.015));
-  const under = float(0.34).add(fine.mul(0.05));
+  const crack = cracks(uv, 5, 13, 0.035, 0.22).mul(0.55);
+  const paint = float(0.56).add(fbm(uv, 2, 3, 14).mul(0.05)).add(fine.mul(0.015));
+  const under = float(0.43).add(fine.mul(0.05));
   return {
     albedo: vec3(mix(paint, under, flake)).mul(float(1).sub(crack.mul(0.45))),
     rough: mix(float(0.62), float(0.92), flake),
@@ -196,7 +196,7 @@ function plaster(uv: N): Surface {
 }
 
 function asphalt(uv: N): Surface {
-  const w = worley(uv, 56, 21);
+  const w = worley(uv, 140, 21);
   const stone = smoothstep(0.42, 0.25, w.x).mul(sel(w.z.greaterThan(0.45), float(1), float(0)));
   const fine = fbm(uv, 48, 2, 22);
   const patch = smoothstep(0.15, 0.2, fbm(uv, 2, 3, 23)); // repair patches: blacker, smoother
@@ -205,7 +205,7 @@ function asphalt(uv: N): Surface {
   return {
     albedo: vec3(base.add(stone.mul(w.z).mul(0.12))).mul(float(1).sub(crack.mul(0.5))),
     rough: mix(float(0.93), float(0.82), patch),
-    height: clamp(float(0.45).add(stone.mul(0.3)).add(fine.mul(0.08)).sub(crack.mul(0.2)), 0, 1),
+    height: clamp(float(0.45).add(stone.mul(0.1)).add(fine.mul(0.08)).sub(crack.mul(0.2)), 0, 1),
     cavity: float(1).sub(max(crack, smoothstep(0.25, 0.45, w.x).mul(0.3))),
   };
 }
@@ -252,12 +252,13 @@ function mosaic(uv: N): Surface {
 }
 
 function paintedMetal(uv: N): Surface {
-  const chipN = fbm(uv, 6, 5, 51);
-  const chip = smoothstep(0.34, 0.38, chipN);
+  // Chips: sparse ragged flakes (fine noise frays the edges) instead of round dots.
+  const chipN = fbm(uv, 6, 5, 51).add(fbm(uv, 28, 2, 55).mul(0.18));
+  const chip = smoothstep(0.43, 0.46, chipN);
   const rustN = fbm(uv, 10, 4, 52);
   const scratch = smoothstep(0.985, 0.998, float(1).sub(abs(pnoise2(uv, 2, 60, 53).mul(2).sub(1))));
   const rust = mix(vec3(0.24, 0.1, 0.04), vec3(0.1, 0.045, 0.03), rustN.mul(0.5).add(0.5));
-  const paint = vec3(0.55).mul(float(0.95).add(fbm(uv, 3, 3, 54).mul(0.06)));
+  const paint = vec3(0.46).mul(float(0.92).add(fbm(uv, 3, 3, 54).mul(0.1)));
   return {
     albedo: mix(mix(paint, vec3(0.7), scratch.mul(0.4)), rust, chip),
     rough: mix(float(0.42), float(0.88), chip),
@@ -269,12 +270,16 @@ function paintedMetal(uv: N): Surface {
 function rust(uv: N): Surface {
   const a = fbm(uv, 4, 5, 61);
   const w = worley(uv, 30, 62);
-  const pit = smoothstep(0.2, 0.05, w.x).mul(0.7);
+  // Pits only in clusters (fbm mask), each a different size, so the sheet doesn't read as a cheese grater.
+  const cluster = smoothstep(0.05, 0.35, fbm(uv, 3, 3, 63));
+  const pit = smoothstep(w.z.mul(0.14).add(0.06), 0.02, w.x).mul(cluster).mul(0.7);
+  // Vertical run-off: orange streaks (8 columns x 1 row lattice -> long tracks down the tile).
+  const run = smoothstep(0.55, 0.85, pnoise2(uv, 24, 2, 64).mul(0.5).add(0.5)).mul(0.6);
   const col = mix(vec3(0.3, 0.12, 0.04), vec3(0.11, 0.05, 0.03), a.mul(0.5).add(0.5));
   return {
-    albedo: col.mul(float(1).sub(pit.mul(0.5))),
+    albedo: mix(col, vec3(0.42, 0.18, 0.05), run).mul(float(1).sub(pit.mul(0.45))),
     rough: float(0.9),
-    height: clamp(float(0.55).add(a.mul(0.15)).sub(pit.mul(0.3)), 0, 1),
+    height: clamp(float(0.55).add(a.mul(0.15)).sub(pit.mul(0.15)), 0, 1),
     cavity: float(1).sub(pit),
   };
 }

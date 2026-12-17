@@ -104,7 +104,7 @@ the previous session on 16-frame renders only, not by a reviewer.
 - Shader inspection (do this after any uber-material change): temporarily expose
   `renderer.debug.getShaderAsync(scene, camera, cs.meshes[0])` from `src/main.ts` on `window`, load a shot page
   with Playwright, write `fragmentShader` to a file and check the size and the number of `textureSample` calls
-  (currently ~720 lines, 15 fetches at Low) and that every `dpdx`/`dpdy`/`fwidth` sits at function scope, not in an
+  (currently ~1.5k lines in the whole fragment shader, 15 material texture fetches at Low; the other ~7 are lighting, shadows and the environment) and that every `dpdx`/`dpdy`/`fwidth` sits at function scope, not in an
   `if`. Remove the hook afterwards.
 
 ## 5. Traps the previous session hit

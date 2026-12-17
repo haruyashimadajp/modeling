@@ -61,7 +61,7 @@ export function buildCityScene(
       const fres = pow(float(1).sub(dot(v, vec3(0, 1, 0)).clamp(0, 1)), 4);
       // Rain on the flood: the same drop ripples as the puddles (rain.ts) wobble the mirror lookup and catch a faint
       // sheen on the ring crests, so the pool reads as water being rained on rather than black glass.
-      // Rings fade per layer once they drop below ~4 px (footprint). Beyond that the rain shows as a filtered
+      // Rings fade per layer once they drop below ~8 px (footprint). Beyond that the rain shows as a filtered
       // disturbance: two drifting samples of the macro layer's noise (mipmapped, so it cannot alias) wobble the lookup.
       const rg = rainRipple(positionWorld.xz, time, footprint(positionWorld.xz));
       let wob: Node<"vec2"> = vec2(0, 0);
@@ -71,13 +71,13 @@ export function buildCityScene(
         const n2 = texture(tex.albedo, positionWorld.xz.div(1.1).sub(vec2(t.mul(0.7), t))).depth(int(LAYER.MACRO)).ga;
         wob = n1.add(n2).sub(1);
       }
-      refl.uvNode = screenUV.flipX().add(rg.mul(0.006)).add(wob.mul(0.004));
+      refl.uvNode = screenUV.flipX().add(rg.mul(0.006)).add(wob.mul(0.0025));
       const crest = length(rg).mul(fres.mul(0.7).add(0.3));
       // Dirty flood water: dark, slightly murky reflection.
       // Unlit: the mirror already carries every light's highlight; an analytic GGX lobe on top doubled them
       // (star-shaped hotspots) and showed lights the reflection correctly hides behind walls.
       const m = new THREE.MeshBasicNodeMaterial();
-      m.colorNode = vec3(0.004, 0.005, 0.006).add(refl.rgb.mul(mix(float(0.35), float(0.85), fres)).mul(vec3(0.9, 0.95, 1.0)))
+      m.colorNode = vec3(0.004, 0.005, 0.006).add(refl.rgb.mul(mix(float(0.25), float(0.75), fres)).mul(vec3(0.9, 0.95, 1.0)))
         .add(vec3(0.012, 0.01, 0.016).mul(crest));
       waterMat = m;
     }
