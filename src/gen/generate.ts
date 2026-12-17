@@ -55,7 +55,8 @@ export function generateCity(opts: GenOptions, progress: Progress = () => undefi
   progress(0.14, 'blockout geometry');
   const mb = new MeshBuilder(makeAliveAt(layout));
   const cb = new ColliderBuilder();
-  const { lights, heroLights, water } = buildBlockout(layout, circulation, mb, cb);
+  const { lights, heroLights, water, facadeStats, dressStats } = buildBlockout(layout, circulation, mb, cb);
+  const geomTris = facadeStats.tris;
   const chunks = mb.finish();
   const collider = cb.finish();
   const occluders = cb.finishOccluders();
@@ -123,9 +124,11 @@ export function generateCity(opts: GenOptions, progress: Progress = () => undefi
 
   let verts = 0;
   let tris = 0;
+  let detailTris = 0;
   for (const c of chunks) {
     verts += c.position.length / 3;
     tris += c.index.length / 3;
+    if (c.detail) detailTris += c.index.length / 3;
   }
   progress(1, 'done');
   return {
@@ -140,12 +143,26 @@ export function generateCity(opts: GenOptions, progress: Progress = () => undefi
     heroLights,
     backdrop,
     aoVolume,
+    objects: new Float32Array(mb.objects),
     stats: {
       towers: layout.towers.filter((t) => t.role !== 'annex').length,
       annexes: layout.towers.filter((t) => t.role === 'annex').length,
       chunks: chunks.length,
       vertices: verts,
       triangles: tris,
+      detailTriangles: detailTris,
+      windows: facadeStats.windows,
+      geomWindows: facadeStats.geomWindows,
+      modules: dressStats.modules,
+      pipes: dressStats.pipes,
+      cables: dressStats.cables,
+      clutter: dressStats.clutter,
+      blankCells: dressStats.blankCells,
+      moduleVariants: dressStats.libraryVariants,
+      ms_moduleLibrary: dressStats.libraryMs,
+      objects: mb.objects.length / 7,
+      ...Object.fromEntries(Object.entries(dressStats.tris).map(([k, v]) => [`tris_${k}`, v])),
+      tris_facadeGeom: geomTris,
       colliderTriangles: collider.length / 9,
       lights: lights.length,
       routePoints: circulation.route.length,

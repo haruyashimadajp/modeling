@@ -190,6 +190,7 @@ async function buildCity(
         camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
       }
       pool?.update(camera, dt);
+      cs.update(camera);
     },
   };
 }

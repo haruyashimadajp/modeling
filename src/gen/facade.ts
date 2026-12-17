@@ -61,8 +61,10 @@ export interface Cell {
   alive: number;
   /** Wall covered by a neighbouring tower or a cantilever: no window, no modules. */
   hidden: boolean;
-  /** Free wall intervals (a) beside the window or the whole cell, for modules (Phase 3 modules use these). */
+  /** The cell's wall is visible (not hidden): modules may go on it. */
   open: boolean;
+  /** Wall-mounted things placed on this cell (a, y rects): modules, pipes, boards, cages. */
+  mods: Reservation[];
 }
 
 export interface FacadeFace {
@@ -233,7 +235,7 @@ export function layoutFace(
         (!cantilever && cantileverDepth(t, d, am, ry0 + 0.1, ry1 - 0.1) > 0);
       const cell: Cell = {
         a0: ca0, a1: ca1, y0: ry0, y1: ry1, band, win: false, state: WS.NONE, shop: SHOP.NONE, style: STYLE.STD, seed,
-        cx: am, halfW: 0, sill: 0, head: 0, geom: false, alive, hidden, open: !hidden,
+        cx: am, halfW: 0, sill: 0, head: 0, geom: false, alive, hidden, open: !hidden, mods: [],
       };
       cells.push(cell);
       if (hidden || cw < 0.55 || ch < 2.0) continue;

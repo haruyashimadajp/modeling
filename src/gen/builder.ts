@@ -21,11 +21,25 @@ class Acc {
   cx: number;
   cy: number;
   cz: number;
-  constructor(cx: number, cy: number, cz: number) {
+  detail: boolean;
+  constructor(cx: number, cy: number, cz: number, detail: boolean) {
     this.cx = cx;
     this.cy = cy;
     this.cz = cz;
+    this.detail = detail;
   }
+}
+
+/** A module variant in local space (MeshBuilder.template), with its local AO baked per vertex (layer b). */
+export interface Template {
+  pos: Float32Array;
+  nrm: Float32Array;
+  mat: Uint8Array;
+  ao: Float32Array;
+  idx: Uint32Array;
+  tris: number;
+  /** Local bounds: x0, y0, z0, x1, y1, z1. */
+  bounds: [number, number, number, number, number, number];
 }
 
 export interface FaceOpts {
@@ -52,28 +66,114 @@ export interface CellAttr {
 
 const mm = (v: number) => Math.max(0, Math.min(65535, Math.round(v * 1000)));
 
+/** Kinds of readable objects registered for the PLAN §3.4 detail-rule count (test:gen). */
+export const OBJ = {
+  WINDOW: 1, SHOPFRONT: 2, SIGN: 3, AC: 4, PIPE: 5, CONDUIT: 6, JUNCTION: 7, METERS: 8, VENT: 9, DISH: 10, LAMP: 11,
+  CAGE: 12, LAUNDRY: 13, AWNING: 14, SHUTTER_BOX: 15, BOARDS: 16, BARS: 17, CABLE: 18, CLUTTER: 19, POLE: 20, PROP: 21,
+  STALL: 22, RAIL: 23, RUBBLE: 24, FIXTURE: 25,
+} as const;
+
 export class MeshBuilder {
   private chunks = new Map<string, Acc>();
   quads = 0;
+  /**
+   * Readable objects (kind, ax, ay, az, bx, by, bz): a point (a = b) or a segment for linear things (pipes, cables,
+   * conduits), so a long pipe counts once however close it runs. Generation stats only, not rendered.
+   */
+  objects: number[] = [];
+  obj(kind: number, a: V3, b: V3 = a): void {
+    this.objects.push(kind, a[0], a[1], a[2], b[0], b[1], b[2]);
+  }
 
   readonly aliveAt: (x: number, y: number, z: number) => number;
-  constructor(aliveAt: (x: number, y: number, z: number) => number) {
+  private single: boolean;
+  /**
+   * Geometry routing. 'detail' chunks hold small modules, clutter and cables: separate meshes that cast no shadow and
+   * that the renderer hides beyond a distance (LOD / culling, PLAN §6), so the main chunks stay the culling unit.
+   */
+  layer: 'main' | 'detail' = 'main';
+  constructor(aliveAt: (x: number, y: number, z: number) => number, opts: { single?: boolean } = {}) {
     this.aliveAt = aliveAt;
+    this.single = opts.single ?? false;
+  }
+
+  /** Triangles emitted so far (all layers). */
+  triCount(): number {
+    let n = 0;
+    for (const a of this.chunks.values()) n += a.idx.length / 3;
+    return n;
+  }
+
+  /** Run fn with geometry routed to the detail layer. */
+  detail(fn: () => void): void {
+    const prev = this.layer;
+    this.layer = 'detail';
+    try {
+      fn();
+    } finally {
+      this.layer = prev;
+    }
   }
 
   private acc(x: number, y: number, z: number): Acc {
     // Everything well outside the footprint (outer ground) goes into one 'far' chunk.
-    const far = Math.abs(x) > FAR || Math.abs(z) > FAR;
+    const far = this.single || Math.abs(x) > FAR || Math.abs(z) > FAR;
     const cx = far ? 99 : Math.floor(x / CHUNK);
     const cy = far ? 0 : Math.floor(y / CHUNK_Y);
     const cz = far ? 99 : Math.floor(z / CHUNK);
-    const key = far ? 'far' : `${cx},${cy},${cz}`;
+    const det = this.layer === 'detail' && !this.single;
+    const key = (det ? 'd:' : '') + (far ? 'far' : `${cx},${cy},${cz}`);
     let a = this.chunks.get(key);
     if (!a) {
-      a = new Acc(cx, cy, cz);
+      a = new Acc(cx, cy, cz, det);
       this.chunks.set(key, a);
     }
     return a;
+  }
+
+  /** The geometry built so far as one template (for a MeshBuilder created with { single: true }). AO is filled later. */
+  toTemplate(): Template {
+    const a = [...this.chunks.values()][0];
+    if (!a) return { pos: new Float32Array(0), nrm: new Float32Array(0), mat: new Uint8Array(0), ao: new Float32Array(0), idx: new Uint32Array(0), tris: 0, bounds: [0, 0, 0, 0, 0, 0] };
+    const nv = a.pos.length / 3;
+    const mat = new Uint8Array(nv);
+    const b: [number, number, number, number, number, number] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < nv; i++) {
+      mat[i] = a.surf[i * 4];
+      for (let k = 0; k < 3; k++) {
+        b[k] = Math.min(b[k], a.pos[i * 3 + k]);
+        b[k + 3] = Math.max(b[k + 3], a.pos[i * 3 + k]);
+      }
+    }
+    return { pos: new Float32Array(a.pos), nrm: new Float32Array(a.nrm), mat, ao: new Float32Array(nv).fill(1), idx: new Uint32Array(a.idx), tris: a.idx.length / 3, bounds: b };
+  }
+
+  /**
+   * Stamp a template: local x, y, z map to the world axes ex, ey, ez (orthonormal, right-handed) at origin o. The
+   * whole instance goes into the chunk of its origin, and carries the template's baked AO in surf.y.
+   */
+  stamp(t: Template, o: V3, ex: V3, ey: V3, ez: V3, s = 1, alive?: number, tint = 0): void {
+    const a = this.acc(o[0], o[1], o[2]);
+    const base = a.pos.length / 3;
+    const al = Math.round((alive ?? this.aliveAt(o[0], o[1], o[2])) * 255);
+    const nv = t.pos.length / 3;
+    for (let i = 0; i < nv; i++) {
+      const x = t.pos[i * 3] * s;
+      const y = t.pos[i * 3 + 1] * s;
+      const z = t.pos[i * 3 + 2] * s;
+      a.pos.push(o[0] + ex[0] * x + ey[0] * y + ez[0] * z, o[1] + ex[1] * x + ey[1] * y + ez[1] * z, o[2] + ex[2] * x + ey[2] * y + ez[2] * z);
+      const nx = t.nrm[i * 3];
+      const ny = t.nrm[i * 3 + 1];
+      const nz = t.nrm[i * 3 + 2];
+      a.nrm.push(ex[0] * nx + ey[0] * ny + ez[0] * nz, ex[1] * nx + ey[1] * ny + ez[1] * nz, ex[2] * nx + ey[2] * ny + ez[2] * nz);
+      a.surf.push(t.mat[i], Math.round(t.ao[i] * 255), al, 255);
+      a.fac.push(0, 0, 0, 0);
+      // Non-facade geometry: win.w carries a per-object tint index (plastic colours).
+      a.win.push(0, 0, 0, tint);
+      a.wab.push(0, 0, 0, 0);
+    }
+    for (let i = 0; i < t.idx.length; i++) a.idx.push(base + t.idx[i]);
+    this.quads += t.idx.length / 6;
   }
 
   /** Raw quad, corners CCW seen from the normal side. */
@@ -104,6 +204,21 @@ export class MeshBuilder {
     }
     a.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
     this.quads++;
+  }
+
+  /** Raw triangle (CCW seen from the normal side); non-facade. */
+  rawTri(p0: V3, p1: V3, p2: V3, n: V3, mat: number, alive?: number): void {
+    const a = this.acc((p0[0] + p1[0] + p2[0]) / 3, (p0[1] + p1[1] + p2[1]) / 3, (p0[2] + p1[2] + p2[2]) / 3);
+    const base = a.pos.length / 3;
+    for (const p of [p0, p1, p2]) {
+      a.pos.push(p[0], p[1], p[2]);
+      a.nrm.push(n[0], n[1], n[2]);
+      a.surf.push(mat, 255, Math.round((alive ?? this.aliveAt(p[0], p[1], p[2])) * 255), 255);
+      a.fac.push(0, 0, 0, 0);
+      a.win.push(0, 0, 0, 0);
+      a.wab.push(0, 0, 0, 0);
+    }
+    a.idx.push(base, base + 1, base + 2);
   }
 
   /**
@@ -212,10 +327,11 @@ export class MeshBuilder {
       this.rawQuad(at(p, d0), at(p, d1), at(q, d1), at(q, d0), [d0, d1, d1, d0], mat, o.alive);
     }
     if (o.caps !== false) {
+      // Caps as triangle fans (sides - 2 triangles each).
       const nd: V3 = [-f.dir[0], -f.dir[1], -f.dir[2]];
-      for (let i = 0; i < sides; i++) {
-        this.rawQuad(p, at(p, ring[i + 1]), at(p, ring[i]), p, nd, mat, o.alive);
-        this.rawQuad(q, at(q, ring[i]), at(q, ring[i + 1]), q, f.dir, mat, o.alive);
+      for (let i = 1; i + 1 < sides; i++) {
+        this.rawTri(at(p, ring[0]), at(p, ring[i + 1]), at(p, ring[i]), nd, mat, o.alive);
+        this.rawTri(at(q, ring[0]), at(q, ring[i]), at(q, ring[i + 1]), f.dir, mat, o.alive);
       }
     }
   }
@@ -230,6 +346,7 @@ export class MeshBuilder {
         cx: a.cx,
         cy: a.cy,
         cz: a.cz,
+        detail: a.detail,
         position: new Float32Array(a.pos),
         normal: new Float32Array(a.nrm),
         surf: new Uint8Array(a.surf),

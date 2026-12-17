@@ -97,6 +97,8 @@ const ROWS: Record<number, Row> = {
   [MAT.FACADE_TILE]: { layer: LAYER.MOSAIC, tile: 1.2, tint: E(1, 1, 1), porosity: 0.25 },
   [MAT.PAINTED_WALL]: { layer: LAYER.PLASTER, tile: 2.4, tint: E(0.66, 0.72, 0.64), porosity: 0.3, normal: 0.6 },
   [MAT.ROOF]: { layer: LAYER.ASPHALT, tile: 2.4, tint: E(1.7, 1.62, 1.55), porosity: 0.55, normal: 0.8 },
+  [MAT.CABLE]: { layer: LAYER.PLASTER, tile: 2.4, tint: E(0.035, 0.035, 0.04), rough: 0.6, porosity: 0.15, normal: 0.15 },
+  [MAT.PLASTIC]: { layer: LAYER.PLASTER, tile: 1.2, tint: E(1, 1, 1), rough: 0.55, porosity: 0.15, normal: 0.25 },
 };
 
 export interface UberOptions {
@@ -311,6 +313,13 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   const tarpCol: N = select(qh.lessThan(0.3), vec3(0.05, 0.14, 0.34), select(qh.lessThan(0.55), vec3(0.36, 0.05, 0.04),
     select(qh.lessThan(0.8), vec3(0.08, 0.24, 0.1), vec3(0.45, 0.18, 0.03))));
   base = pick(id.equal(int(MAT.TARP)), base.mul(tarpCol).mul(1.6), base);
+  // Moulded plastic: one saturated colour per object (the generator's tint index in the cell code slot).
+  const pk_: N = code.bitAnd(int(7));
+  const plasticCol: N = select(pk_.equal(int(0)), vec3(0.55, 0.06, 0.04), select(pk_.equal(int(1)), vec3(0.05, 0.16, 0.45),
+    select(pk_.equal(int(2)), vec3(0.6, 0.45, 0.04), select(pk_.equal(int(3)), vec3(0.06, 0.32, 0.12),
+      select(pk_.equal(int(4)), vec3(0.55, 0.55, 0.5), select(pk_.equal(int(5)), vec3(0.6, 0.22, 0.03),
+        select(pk_.equal(int(6)), vec3(0.04, 0.3, 0.34), vec3(0.45, 0.1, 0.25))))))));
+  base = pick(id.equal(int(MAT.PLASTIC)), plasticCol.mul(mix(float(0.75), float(1.05), dot(A.rgb, vec3(0.33)))), base);
   // Two-tone institutional paint: darker glossier dado on the lower 1.1 m of every floor (stair core).
   const dado: N = id.equal(int(MAT.PAINTED_WALL)).and(fract(pw.y.div(3)).lessThan(0.37)).and(side.greaterThan(0.5));
   base = pick(dado, base.mul(vec3(0.42, 0.55, 0.45)), base);

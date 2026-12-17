@@ -38,9 +38,13 @@ export const MAT = {
   PAINTED_WALL: 22,
   /** Flat roofs and terraces: bitumen membrane with lapped seams (Phase 2 audit: roofs read as facade plaster). */
   ROOF: 23,
+  /** Black rubber cable sheath (Phase 3 cables). */
+  CABLE: 24,
+  /** Moulded plastic (crates, bins, buckets, chairs): one saturated colour per object (stamp tint). */
+  PLASTIC: 25,
 } as const;
 export type MatId = (typeof MAT)[keyof typeof MAT];
-export const MAT_COUNT = 24;
+export const MAT_COUNT = 26;
 
 export interface Rect {
   x0: number;
@@ -206,6 +210,8 @@ export interface ChunkData {
   cx: number;
   cy: number;
   cz: number;
+  /** Detail layer (small modules, clutter, cables): no shadow, hidden beyond a distance by the renderer. */
+  detail: boolean;
   position: Float32Array;
   normal: Float32Array;
   /** unorm8x4: matId/255, ao (short-range AO x sky term, for ambient), alive, sky visibility (for wetness) */
@@ -239,6 +245,8 @@ export interface CityData {
   backdrop: BackdropData;
   /** PLAN §5.4 AO layer (a): coarse volume of (ao, sky), null if not baked. */
   aoVolume: { origin: [number, number, number]; cell: number; dims: [number, number, number]; data: Uint8Array } | null;
+  /** Readable objects for the detail-rule count: (kind, ax, ay, az, bx, by, bz) per object (MeshBuilder.obj). */
+  objects: Float32Array;
   stats: Record<string, number>;
   /** FNV hash over all geometry and layout, for determinism checks. */
   hash: string;

@@ -11,9 +11,18 @@ import { positionWorld, cameraPosition, normalize, dot, float, pow, mix, vec2, v
 import { rainRipple, footprint } from '../materials/rain';
 import { reflector } from './ReflectorNodeRZ.js';
 
+/**
+ * Detail chunks beyond this distance (m, from the camera to the chunk bounds) are hidden: their contents (junction
+ * boxes, vents, clutter, 1-3 cm cables) are a few pixels or less there. Chunks are 12 m wide, so in practice detail
+ * fades out between 30 and 42 m.
+ */
+export const DETAIL_RANGE = 30;
+
 export interface CityScene {
   group: THREE.Group;
   meshes: THREE.Mesh[];
+  /** Per frame: hide detail chunks whose bounds are farther than DETAIL_RANGE from the camera (LOD, PLAN §6). */
+  update(camera: THREE.Camera): void;
   /** A/B (debug keys): POM on/off by swapping to a POM-free build of the material (no taps, not just no offset). */
   setPom(on: boolean): void;
   /** A/B (debug keys): planar reflection on/off (the reflector only renders while its material is drawn). */
@@ -35,6 +44,8 @@ export function buildCityScene(
   const material = tex ? createUberMaterial({ tex, time, pomSteps, debugWeather }) : createBlockoutMaterial();
   let noPom: THREE.Material | null = null;
   const meshes: THREE.Mesh[] = [];
+  const details: THREE.Mesh[] = [];
+  const box = new THREE.Box3();
   const waters: { mesh: THREE.Mesh; on: THREE.Material; off: THREE.Material }[] = [];
   for (const c of city.chunks) {
     const g = new THREE.BufferGeometry();
@@ -51,9 +62,11 @@ export function buildCityScene(
     mesh.name = `chunk ${c.key}`;
     mesh.matrixAutoUpdate = false;
     mesh.receiveShadow = true;
-    mesh.castShadow = c.key !== 'far';
+    // Detail chunks (small modules, clutter, cables) cast no shadow and are hidden beyond DETAIL_RANGE (update()).
+    mesh.castShadow = c.key !== 'far' && !c.detail;
     group.add(mesh);
     meshes.push(mesh);
+    if (c.detail) details.push(mesh);
   }
   // Water surfaces (flooded courtyard): planar reflection wobbled by rain ripples (rain.ts).
   for (let i = 0; i < city.water.length; i += 5) {
@@ -102,6 +115,13 @@ export function buildCityScene(
   return {
     group,
     meshes,
+    update(camera: THREE.Camera) {
+      const p = camera.position;
+      for (const m of details) {
+        box.copy(m.geometry.boundingBox!);
+        m.visible = box.distanceToPoint(p) < DETAIL_RANGE;
+      }
+    },
     setPom(on: boolean) {
       if (!tex || pomSteps <= 0) return;
       if (!on && !noPom) noPom = createUberMaterial({ tex, time, pomSteps: 0, debugWeather });

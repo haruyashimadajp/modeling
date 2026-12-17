@@ -7,6 +7,7 @@ import { dsin, dcos, dhypot } from './dmath';
 import type { MeshBuilder, ColliderBuilder, V3 } from './builder';
 import type { Circulation, Dir, HeroLight, Layout, Light, Rect, Tower, Walkway } from './types';
 import { BAY, FLOOR_H, HALF, MAT, opposite, rectW, rectD } from './types';
+import { dress, type DressStats } from './dressing';
 import { emitFace, facePoint, layoutFace, planTower, shopLights, type FacadeContext, type FacadeFace, type Reservation, type TowerPlan } from './facade';
 import { CORE, coreFrame } from './circulation';
 import { openFaces, cantileverDepth, type OpenFace } from './massing';
@@ -16,7 +17,8 @@ export interface BlockoutOut {
   heroLights: HeroLight[];
   water: number[];
   facades: FacadeFace[];
-  facadeStats: { windows: number; geomWindows: number };
+  facadeStats: { windows: number; geomWindows: number; tris: number };
+  dressStats: DressStats;
 }
 
 type Opening = { u0: number; u1: number; y0: number; y1: number };
@@ -213,7 +215,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
   };
   const fctx: FacadeContext = { layout, circ, aliveAt: mb.aliveAt, signs: signPlan.res, covered: coveredBy };
   const facadeFaces: FacadeFace[] = [];
-  const facStats = { windows: 0, geomWindows: 0 };
+  const facStats = { windows: 0, geomWindows: 0, tris: 0 };
   const openList = openFaces(layout);
   const openAt = (t: Tower, d: Dir, plane: number, a: number): boolean =>
     openList.some((f) => f.tower === t && f.face === d && Math.abs(f.plane - plane) < 0.6 && a > f.a0 - 0.3 && a < f.a1 + 0.3) ||
@@ -230,7 +232,9 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     for (const [d, plane, a0, a1] of walls) {
       if (cantilever && d === opposite(cantilever)) continue;
       const f = layoutFace(fctx, t, plan, d, plane, a0, a1, y0, y1, rows, (a) => openAt(t, d, plane, a), cantilever !== null);
+      const t0 = mb.triCount();
       const st = emitFace(mb, fctx, f, (c) => (c.band === 'ext' ? plan.extMat : plan.mat));
+      facStats.tris += mb.triCount() - t0;
       facStats.windows += st.windows;
       facStats.geomWindows += st.geomWindows;
       facadeFaces.push(f);
@@ -1203,6 +1207,8 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     }
   }
 
+  // Kitbash modules, clutter and cables from the facade layout (Phase 3).
+  const dressStats = dress({ layout, circ, mb, cb, lights, faces: facadeFaces, signs: signPlan.res, clear: (x, y, z, d) => !nearRoute(x, y, z, d) });
   // Lit shopfronts near the route spill onto the street (D7: the lights sit at the generator's lit shop cells).
   shopLights(facadeFaces, circ, lights as never);
 
@@ -1241,5 +1247,5 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     });
   }
 
-  return { lights, heroLights, water, facades: facadeFaces, facadeStats: facStats };
+  return { lights, heroLights, water, facades: facadeFaces, facadeStats: facStats, dressStats };
 }
