@@ -10,18 +10,21 @@ last commit is the doc update itself).
 ## 1. Status
 
 - **Phase 1.5**: done; closed after three review rounds (the third shared with Phase 2 round 1).
-- **Phase 2**: done; three review rounds (fresh engineer + art pair each round, art on a clean-export render set).
-  Round 3 had no critical findings; its two art majors (window-less sill washes, blank shop side walls) and the
-  engineering major (the "geometric" normal was the shading normal) were fixed and checked with re-renders.
-  Remaining minors are in PROGRESS.md under Known issues.
-- **Acceptance (Phase 2)**:
-  1. Wet, weathered materials in all seven views at Low: **partial**. Material identity and wetness read
-     everywhere; weathering is still weak on the rooftop floor, shutters, market stalls and stair core.
-  2. Lit windows read as rooms: **pass**.
+- **Phase 2**: closed after the owner's audit (01f7443). Three review rounds before the audit, then the audit fixes
+  (A1 GPU timing, P2 setts, P3 roof membrane and tank, P4 shopfront interior) and one final art review on a clean
+  db892ad render set (D6): 0 critical, 6 major, 7 minor. The majors are logged in PROGRESS.md Known issues with the
+  phase that owns them (wall wetness: Phase 5; flood, SSR misses, contact darkening, shop interiors: Phase 4;
+  stairwell wear, tank: Phase 3; setts, chips, membrane bump, concrete relief, shutters: Phase 6).
+- **Acceptance (Phase 2)** (PROGRESS.md has the per-criterion evidence):
+  1. Wet, weathered materials in all seven views at Low: **partial**. Material identity and the wet ground read
+     everywhere; walls and structure read dry, the stairwell is unweathered, the setts read as pavers.
+  2. Lit windows read as rooms: **pass** (shops read as shops but flat).
   3. No visible texture repetition at 5-30 m: **pass**.
-  4. Load-time bake ≤ 3 s headless: **pass with the overlap** (0.05-0.06 s Low / 1.26-1.38 s High after
-     generation; see section 3).
-- Final shots: `docs/shots/phase-2/*.jpg` (seed 1, Low, 64 frames, commit 4be4d14 code).
+  4. Replaced by D5 (page load to first frame ≤ 15 s on an M1 at Medium); measured from Phase 3 on
+     (`loadMs` / console `load to first frame`).
+- **D8 applied**: POM is off at High (the A/B pair showed no visible difference at walking distance; mean change
+  1.3-1.5/255). `?pom=8` turns it back on; if the per-pass numbers show ≤ ~10 % it can go back on by default.
+- Final shots: `docs/shots/phase-2/*.jpg` (seed 1, Low, 64 frames, 1280x720, from db892ad).
 
 Everything was verified only on software WebGPU (SwiftShader) in a 4-core container, mostly at the Low preset,
 with High rendered once per review round. **No performance number has been measured on real hardware.**
@@ -122,31 +125,24 @@ with High rendered once per review round. **No performance number has been measu
 
 `npm install`, `npm run dev`, then:
 
-- `http://localhost:5173/?preset=medium&seed=1&view=entry&debug=1`: fps, GPU ms, draw calls with everything on.
-  Then add `&gtao=0`, `&ssr=0` to see what each costs.
-- `http://localhost:5173/?preset=high&seed=1&view=courtyard&debug=1`: High with POM, GTAO, SSR 0.75.
-  Add `&pom=0` to see POM's cost.
-- `http://localhost:5173/?preset=medium&seed=1&view=market`: materials at walking distance (walk with WASD after
-  clicking): wet paving, puddles with ripples, interior-mapped windows.
-- `http://localhost:5173/?preset=medium&seed=1&scene=textures`: the baked layers.
-- Load time: the stats overlay / console reports `generated in … ms` and `material bake … ms (waited … ms after
-  generation)`.
+1. Per-pass cost at High: open `http://localhost:5173/?preset=high&seed=1&view=courtyard&debug=1&pom=8`
+   (`pom=8` because POM is now off at High by default). Wait ~5 s for the numbers to settle, then read in the
+   overlay: `gpu render` (ms per frame, now per frame instead of a multi-frame sum) and the per-pass lines (scene,
+   reflection, SSR, GTAO, bloom/TRAA, compute).
+2. A/B keys (each toggles one effect; the overlay shows its state). Press, wait ~3 s, read `gpu render`, press
+   again to restore:
+   - **P**: POM on/off (only with `pom=8` at High; D8 threshold: ≤ ~10 % of the frame keeps it).
+   - **R**: SSR on/off.
+   - **G**: GTAO on/off.
+   - **M**: planar reflection on/off (the flood mirror; with it off the water is plain dark).
+   Digits 1-7 teleport to the landmarks.
+3. Medium budget (D9): `http://localhost:5173/?preset=medium&seed=1&view=entry&debug=1`, then `view=market`:
+   frame time must stay ≤ 16.7 ms with no dropped frames.
+4. Load time (D5): the console prints `load to first frame … ms` (target ≤ 15 000 ms at Medium on an M1).
 
 ## 7. Decisions requested
 
-1. **Box mapping instead of full triplanar** (deviation 1): accept, or ask for full triplanar everywhere (3x the
-   base/detail samples).
-2. **GTAO on the lit result** (deviation 2) instead of indirect-only AO: accept as the night-scene rule, or keep it
-   physically correct and accept that it is invisible.
-3. **Direct-light roughness floor 0.35** (deviation 3): accept, or replace with real area lights later (Phase 4).
-4. **Photo material resolution**: 1024 px now; 2048 px would hold ~490 MB of texture arrays. Decide in Phase 7.
-5. **Load budget accounting**: does the AO volume bake count toward "bake adds ≤ 3 s"? With it, High is ~2.3-2.8 s
-   on software WebGPU and only fits because the material bake overlaps generation. Measure on the Mac first.
-6. **Facade ownership in Phase 3**: Phase 3 modules either align to the material's procedural bay grid (~1.2 m
-   bays, 3 m floors) or replace the procedural windows with geometry plus a glass/room material (risk 3/4).
-7. **Shared review renders and combined rounds** (deviation 7): keep for later phases?
-8. **POM**: keep at High/Photo, or drop it if the Mac check shows it costs more than it shows (it was
-   imperceptible in every software review render).
+Decided by owner, see PLAN Changelog (D1-D9).
 
 ## 8. Where things are
 
@@ -155,4 +151,4 @@ with High rendered once per review round. **No performance number has been measu
   GTAO, TRAA, bloom, tone mapping). Lights: `src/lighting/clustered.ts`.
 - URL overrides: `?lights=pool`, `?gtao=0`, `?ssr=0`, `?pom=N`, `?refl=0`, `?debugao=1`, `?debugweather=1`, `?fwd=m` (move the
   viewpoint forward), `?cam=x,y,z,yawDeg,pitchDeg[,fov]`, `?scene=textures`.
-- Shots: `docs/shots/phase-2/*.jpg` (seed 1, Low, 64 frames).
+- Shots: `docs/shots/phase-2/*.jpg` (seed 1, Low, 64 frames, 1280x720, db892ad).
