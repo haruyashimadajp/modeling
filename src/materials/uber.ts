@@ -150,7 +150,24 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
 
   // ---- shared per-fragment values (built once, referenced by every output node) ----
   const surf: N = attribute('surf', 'vec4');
-  const fac: N = attribute('fac', 'vec2');
+  // Facade cells (D7): the generator's layout, per vertex (MeshBuilder.CellAttr). fac = (x from the window centre,
+  // v above the storey floor, cell width, storey height) in metres; win = (half width, sill, head) in mm/65535 + the
+  // cell code; wab = the window above (half width, centre offset + 32.768 m, sill).
+  const fac: N = attribute('fac', 'vec4');
+  const winA: N = attribute('win', 'vec4');
+  const wabA: N = attribute('wab', 'vec4');
+  const MMU = 65.535;
+  const code: N = int(winA.w.mul(65535).add(0.5));
+  const wState: N = code.bitAnd(int(7));
+  const wShop: N = code.shiftRight(int(3)).bitAnd(int(3));
+  const wGeom: N = code.shiftRight(int(5)).bitAnd(int(1)).equal(int(1));
+  const wStyle: N = code.shiftRight(int(6)).bitAnd(int(3));
+  const wGlassQ: N = code.shiftRight(int(8)).bitAnd(int(1)).equal(int(1));
+  const wSeed: N = code.shiftRight(int(9)).bitAnd(int(127));
+  const halfW: N = winA.x.mul(MMU);
+  const sillM: N = winA.y.mul(MMU);
+  const headM: N = winA.z.mul(MMU);
+  const chF: N = max(fac.w, 0.5);
   const id: N = int(surf.x.mul(255).add(0.5));
   const alive: N = surf.z;
   const ao = sampleAO();
@@ -270,13 +287,12 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   const cavity: N = D.a;
   const up: N = clamp(ng.y, 0, 1);
   const side: N = float(1).sub(an.y);
-  const isFacade: N = id.greaterThanEqual(int(MAT.FACADE_CONCRETE)).and(id.lessThanEqual(int(MAT.FACADE_TILE))).and(fac.x.greaterThanEqual(0));
+  const isFacade: N = id.greaterThanEqual(int(MAT.FACADE_CONCRETE)).and(id.lessThanEqual(int(MAT.FACADE_TILE))).and(fac.z.greaterThan(0));
 
   // ---- base albedo / roughness ----
   // Per-face hue for plaster and tile facades (faded paint / tile colour families).
   const planeKey: N = floor(dot(pw, abs(Nax)).mul(4).add(0.5));
   const faceSeed: N = hash(uint(int(planeKey)).mul(uint(2654435761)).add(uint(select(isX, int(1), int(2)))));
-  const wW: N = mix(float(0.5), float(0.82), fract(faceSeed.mul(7.31))); // upper-floor window width per face
   const pastel: N = select(
     faceSeed.lessThan(0.25), vec3(0.78, 0.62, 0.58), select(faceSeed.lessThan(0.5), vec3(0.6, 0.72, 0.62),
       select(faceSeed.lessThan(0.75), vec3(0.8, 0.76, 0.62), vec3(0.58, 0.64, 0.72))));
@@ -319,9 +335,10 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   const grimeBase: N = smoothstep(1.4, 0.0, pw.y).mul(side).mul(0.5);
   // Storey lines every 3 m: dirt settles just above each slab line (ledges, balcony edges); soot and water
   // staining hang in a band below each slab edge.
-  const floorFrac: N = fract(pw.y.div(3).add(0.06));
-  const ledge: N = smoothstep(0.5, 0.0, floorFrac.mul(3)).mul(side).mul(0.22);
-  const dSlab: N = float(1).sub(floorFrac).mul(3); // metres below the slab edge above
+  // On facades the storey comes from the generator (extensions have lower storeys); elsewhere every 3 m.
+  const mAbove: N = select(isFacade, fac.y.add(0.18), fract(pw.y.div(3).add(0.06)).mul(3)); // metres above the dirt line
+  const ledge: N = smoothstep(0.5, 0.0, mAbove).mul(side).mul(0.22);
+  const dSlab: N = select(isFacade, chF, float(3)).sub(mAbove); // metres below the slab edge above
   // Soot / water band below each slab edge, its depth varying along the wall (value noise every 25 cm) so it hangs
   // in fingers instead of a ruled stripe.
   const sx0: N = floor(uvW.x.div(0.25));
@@ -342,23 +359,24 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   const sProf: N = pow(float(1).sub(smoothstep(0.0, sHw, abs(fract(colX).mul(colW).sub(sCtr)))), 1.5);
   const sLen: N = mix(float(0.6), float(3.0), ch).mul(dead.mul(0.8).add(1));
   const slabStreak: N = float(ch2.lessThan(float(0.3).add(dead.mul(0.35)))).mul(sProf).mul(float(1).sub(smoothstep(0.0, sLen, dSlab)));
-  // Sill ends: fac.x is in bays (~1.2 m), fac.y in 3 m floors; the window above has its sill at 0.3 of its floor.
-  const cxB: N = fract(fac.x);
-  const dSill: N = fract(float(0.3).sub(fract(fac.y))).mul(3); // metres below the sill of the window above
-  const dEnd: N = min(abs(cxB.sub(float(0.5).sub(wW.mul(0.5)))), abs(cxB.sub(float(0.5).add(wW.mul(0.5))))).mul(1.2);
-  const wh: N = hash(uint(int(floor(fac.x))).mul(uint(1597334677)).bitXor(uint(int(floor(fac.y.add(0.7)))).mul(uint(3812015801))).add(uint(int(planeKey))));
-  // Width from an independent bit of the hash, clamped to the gap between the window end and the bay border so a
-  // track never runs into the neighbouring bay (which hashes differently).
-  const eHw: N = min(mix(float(0.05), float(0.14), fract(wh.mul(13.7))).mul(dSill.mul(0.2).add(1)), float(1).sub(wW).mul(0.6).max(0.02));
+  // Sill ends: tracks from both ends of this cell's own window sill, and from the window in the storey above (its
+  // tracks run on down through this storey). Positions come from the generator's cells, so a track always hangs
+  // under a window that exists. fac.x is metres from this cell's window centre, fac.y metres above the floor.
+  const wh: N = hash(uint(wSeed).mul(uint(1597334677)).add(uint(int(planeKey))));
+  const eHw0: N = mix(float(0.05), float(0.11), fract(wh.mul(13.7)));
   const eLen: N = mix(float(0.8), float(2.6), fract(wh.mul(5.3))).mul(dead.mul(0.6).add(1));
-  // Only under a window that exists: the same hash and threshold the window classification uses, for the storey
-  // whose sill is above this point. (A boolean wash box under every sill position drew hard rectangles under
-  // bays without windows; it is gone.)
-  const floorS: N = floor(fac.y.add(0.7));
-  const winAbove: N = hash(uint(int(floor(fac.x))).mul(uint(374761393)).add(uint(int(floorS)).mul(uint(668265263))).add(uint(int(planeKey)).mul(uint(2246822519))))
-    .greaterThan(0.08).and(floorS.greaterThan(0.5));
-  const sillEnd: N = float(isFacade.and(winAbove).and(wh.lessThan(float(0.7).add(dead.mul(0.3)))))
-    .mul(pow(float(1).sub(smoothstep(0.0, eHw, dEnd)), 1.5)).mul(float(1).sub(smoothstep(0.0, eLen, dSill))).mul(smoothstep(0.0, 0.05, dSill));
+  const track = (dEnd: N, dSill: N): N => pow(float(1).sub(smoothstep(0.0, eHw0.mul(dSill.mul(0.2).add(1)), dEnd)), 1.5)
+    .mul(float(1).sub(smoothstep(0.0, eLen, dSill))).mul(smoothstep(0.0, 0.05, dSill));
+  const ownWin: N = wState.notEqual(int(0)).and(wStyle.notEqual(int(3))).and(fac.y.lessThan(sillM));
+  const dOwn: N = abs(abs(fac.x).sub(halfW));
+  const aHW: N = wabA.x.mul(MMU);
+  const aOff: N = wabA.y.mul(MMU).sub(32.768);
+  const dAb: N = min(abs(fac.x.sub(aOff.sub(aHW))), abs(fac.x.sub(aOff.add(aHW))));
+  const dSillAb: N = chF.sub(fac.y).add(wabA.z.mul(MMU));
+  const sillEnd: N = float(isFacade.and(wh.lessThan(float(0.7).add(dead.mul(0.3))))).mul(max(
+    track(dOwn, sillM.sub(fac.y)).mul(float(ownWin)),
+    track(dAb, dSillAb).mul(float(aHW.greaterThan(0.05))),
+  ));
   // Break-up along each track: 1D value noise per column (cheaper than another array fetch).
   const by: N = pw.y.mul(1.3);
   const brkCol = (cx: N): N => mix(
@@ -380,7 +398,7 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   base = mix(base, base.mul(vec3(0.4, 0.38, 0.35)), streak);
   rough = mix(rough, rough.mul(0.75), streak);
   // Per-bay paint fade on facades (each bay and floor weathered a little differently).
-  const bayH: N = hash(uint(int(floor(fac.x))).mul(uint(374761393)).bitXor(uint(int(floor(fac.y))).mul(uint(1274126177))).add(uint(int(planeKey))));
+  const bayH: N = hash(uint(wSeed).mul(uint(374761393)).bitXor(uint(int(floor(pw.y.div(3)))).mul(uint(1274126177))).add(uint(int(planeKey))));
   base = pick(isFacade, base.mul(mix(float(0.8), float(1.12), bayH)), base);
   // Rust creeping from edges and crevices on metal.
   const isMetal: N = id.equal(int(MAT.METAL)).or(id.equal(int(MAT.CORRUGATED)));
@@ -447,28 +465,29 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   const nW: N = normalize(T.mul(nTS.x).add(B.mul(nTS.y)).add(ng.mul(nTS.z)));
 
   // ---- windows + interior mapping (facades only) ----
-  // Cheap classification outside the branch; the interior mapping itself only runs inside window openings.
-  const bayU: N = fac.x;
-  const floorV: N = fac.y;
-  const cell: N = vec2(fract(bayU), fract(floorV));
-  const bayI: N = floor(bayU);
-  const floorI: N = floor(floorV);
-  const winH: N = hash(uint(int(bayI)).mul(uint(374761393)).add(uint(int(floorI)).mul(uint(668265263))).add(uint(int(planeKey)).mul(uint(2246822519))));
-  const ground: N = floorI.lessThan(0.5);
-  const wHalf: N = select(ground, float(0.46), wW.mul(0.5));
-  const sill: N = select(ground, float(0.04), float(0.3));
-  const head: N = float(0.8);
-  const hasWin: N = isFacade.and(winH.greaterThan(0.08)).and(pw.y.greaterThan(0.2));
-  const dxC: N = abs(cell.x.sub(0.5));
-  const inWin: N = hasWin.and(dxC.lessThan(wHalf)).and(cell.y.greaterThan(sill)).and(cell.y.lessThan(head));
-  const frameW = 0.025;
-  const inGlass: N = inWin.and(dxC.lessThan(wHalf.sub(frameW))).and(cell.y.greaterThan(sill.add(frameW * 1.5)))
-    .and(cell.y.lessThan(head.sub(frameW * 1.5))).and(dxC.greaterThan(select(wHalf.greaterThan(0.33), float(frameW * 0.5), float(-1))));
-  const reveal: N = hasWin.and(inWin.not()).and(dxC.lessThan(wHalf.add(0.04))).and(cell.y.greaterThan(sill.sub(0.03))).and(cell.y.lessThan(head.add(0.02)));
-  const roomH: N = hash(uint(int(floor(bayU.div(2)))).mul(uint(1597334677)).add(uint(int(floorI)).mul(uint(3812015801))).add(uint(int(planeKey))));
-  const broken: N = alive.lessThan(0.35).and(roomH.lessThan(0.45));
-  const boarded: N = alive.lessThan(0.5).and(roomH.greaterThan(0.45)).and(roomH.lessThan(0.62));
-  const shutter: N = ground.and(roomH.lessThan(0.45));
+  // The generator decides which cells have windows, their size, style and state (D7); this only draws them. Flat
+  // cells (beyond ~20 m from the route) draw the whole window procedurally; near the route the opening, reveals and
+  // sill are real geometry and the glass plane at the back carries the frame and the interior.
+  const isShop: N = wStyle.equal(int(3));
+  const ground: N = isShop;
+  const hasWin: N = isFacade.and(wState.notEqual(int(0)));
+  const dxC: N = abs(fac.x);
+  const inWin: N = hasWin.and(pick(wGeom, wGlassQ, dxC.lessThan(halfW).and(fac.y.greaterThan(sillM)).and(fac.y.lessThan(headM))));
+  const frameW: N = select(isShop, float(0.06), float(0.04));
+  // Mullion: sliders and wider casements; shopfronts get a transom bar instead.
+  const mull: N = wStyle.equal(int(1)).or(wStyle.equal(int(0)).and(halfW.greaterThan(0.42)));
+  const inGlass: N = inWin.and(dxC.lessThan(halfW.sub(frameW))).and(fac.y.greaterThan(sillM.add(frameW.mul(1.5))))
+    .and(fac.y.lessThan(headM.sub(frameW.mul(1.5)))).and(dxC.greaterThan(select(mull, frameW.mul(0.5), float(-1))))
+    .and(isShop.not().or(abs(fac.y.sub(headM.sub(0.42))).greaterThan(0.025)));
+  const reveal: N = hasWin.and(wGeom.not()).and(inWin.not()).and(dxC.lessThan(halfW.add(0.04))).and(fac.y.greaterThan(sillM.sub(0.09))).and(fac.y.lessThan(headM.add(0.06)));
+  const roomH: N = hash(uint(wSeed).mul(uint(1597334677)).add(uint(int(planeKey)).mul(uint(3812015801))).add(uint(int(floor(pw.y.div(3))))));
+  const broken: N = wState.equal(int(3));
+  const boarded: N = wState.equal(int(4));
+  const shutter: N = wState.equal(int(5));
+  const litW: N = wState.equal(int(1));
+  // Room box around the window (centred on it): at least 2.4 m wide, one storey high, 3.6 m deep (shops 4.5 m).
+  const roomW: N = max(halfW.mul(2).add(0.8), float(2.4));
+  const roomD: N = select(isShop, float(4.5), float(3.6));
   const V: N = normalize(pw.sub(cameraPosition));
   const fresnel: N = pow(float(1).sub(clamp(dot(V.negate(), ng), 0, 1)), 4);
 
@@ -477,12 +496,11 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
     const out: N = vec3(0, 0, 0).toVar();
     If(inGlass.and(broken.not()).and(boarded.not()).and(shutter.not()), () => {
       // Lit fraction rises with the zone's "alive" value.
-      const lit: N = fract(winH.mul(13.7)).lessThan(float(0.06).add(alive.mul(0.45)));
-      // Room: 2 bays wide (~2.4 m), one floor high, 3.6 m deep.
-      const vx: N = dot(V, T).div(2.4);
-      const vy: N = dot(V, B).div(3.0);
-      const vz: N = max(dot(V, Nax.negate()), 0.02).div(3.6);
-      const p0: N = vec3(fract(bayU.div(2)), cell.y, 0);
+      const lit: N = litW;
+      const vx: N = dot(V, T).div(roomW);
+      const vy: N = dot(V, B).div(chF);
+      const vz: N = max(dot(V, Nax.negate()), 0.02).div(roomD);
+      const p0: N = vec3(fac.x.div(roomW).add(0.5), fac.y.div(chF), 0);
       const tx: N = abs(select(vx.greaterThan(0), float(1).sub(p0.x), p0.x.negate()).div(select(abs(vx).lessThan(1e-4), float(1e-4), vx)));
       const ty: N = abs(select(vy.greaterThan(0), float(1).sub(p0.y), p0.y.negate()).div(select(abs(vy).lessThan(1e-4), float(1e-4), vy)));
       const tz: N = float(1).div(vz);
@@ -500,10 +518,9 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
       room = pick(sil, vec3(0.005), room);
       // Shops (ground floor), three kinds: general store (shelving), drinks shop (glass-door coolers on the back
       // wall), noodle bar (high counter, lit menu board).
-      const sType: N = hash(uint(int(roomH.mul(1048576))).mul(uint(2246822519)).add(uint(40503)));
-      const isStore: N = ground.and(sType.lessThan(0.45));
-      const isDrinks: N = ground.and(sType.greaterThanEqual(0.45)).and(sType.lessThan(0.72));
-      const isBar: N = ground.and(sType.greaterThanEqual(0.72));
+      const isStore: N = wShop.equal(int(1));
+      const isDrinks: N = wShop.equal(int(2));
+      const isBar: N = wShop.equal(int(3));
       // Shelving on the back and side walls, boards every 20 cm with goods between them.
       const sc: N = select(onBack, hit.x, hit.z);
       const sb: N = fract(hit.y.mul(8));
@@ -546,10 +563,10 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
       // Room lighting: one point lamp per room (ceiling lamp; TV rooms: a low blue source at the back), inverse-
       // square falloff and Lambert on the hit face, plus darkened edges/corners. This gives the depth cues (bright
       // ceiling pool, darker floor and far corners) that make the box read as a room rather than a flat panel.
-      const Pm: N = hit.mul(vec3(2.4, 3.0, 3.6)); // metres: x across, y up, z into the room
+      const Pm: N = hit.mul(vec3(roomW, chF, roomD)); // metres: x across, y up, z into the room
       const isTV: N = lk.greaterThanEqual(0.85);
-      const Lp: N = select(isTV, vec3(fract(roomH.mul(3.7)).mul(1.2).add(0.6), 0.7, 3.1),
-        vec3(fract(roomH.mul(3.7)).mul(0.8).add(0.8), 2.75, fract(roomH.mul(7.1)).mul(1.4).add(1.2)));
+      const Lp: N = select(isTV, vec3(fract(roomH.mul(3.7)).mul(0.5).add(0.25).mul(roomW), 0.7, roomD.sub(0.5)),
+        vec3(fract(roomH.mul(3.7)).mul(0.33).add(0.33).mul(roomW), chF.sub(0.25), fract(roomH.mul(7.1)).mul(0.39).add(0.33).mul(roomD)));
       const dL: N = Lp.sub(Pm);
       const d2: N = dot(dL, dL);
       const nRoom: N = select(onBack, vec3(0, 0, -1), select(onY, select(vy.lessThan(0), vec3(0, 1, 0), vec3(0, -1, 0)),
@@ -570,9 +587,9 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
       interior = pick(lit.and(tube), lightC.mul(2.2), interior);
       // Curtains / blinds in the glass plane (they glow when the room is lit).
       const cur: N = fract(roomH.mul(11.3));
-      const gx: N = cell.x.sub(0.5).div(wHalf).mul(0.5).add(0.5);
+      const gx: N = fac.x.div(max(halfW, 0.05)).mul(0.5).add(0.5);
       const curtain: N = ground.not().and(cur.lessThan(0.3)).and(gx.lessThan(0.28).or(gx.greaterThan(0.72)));
-      const blinds: N = ground.not().and(cur.greaterThan(0.3)).and(cur.lessThan(0.45)).and(fract(cell.y.mul(36)).lessThan(0.55));
+      const blinds: N = ground.not().and(cur.greaterThan(0.3)).and(cur.lessThan(0.45)).and(fract(fac.y.mul(12)).lessThan(0.55));
       const fh: N = fract(cur.mul(37.1));
       const fabric: N = select(fh.lessThan(0.2), vec3(0.4, 0.1, 0.08), select(fh.lessThan(0.4), vec3(0.42, 0.37, 0.28),
         select(fh.lessThan(0.58), vec3(0.12, 0.2, 0.36), select(fh.lessThan(0.76), vec3(0.18, 0.3, 0.16), select(fh.lessThan(0.9), vec3(0.45, 0.3, 0.1), vec3(0.32, 0.14, 0.3))))));
@@ -590,16 +607,19 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   const shH: N = fract(roomH.mul(17.3));
   const shCol: N = select(shH.lessThan(0.3), vec3(0.4, 0.4, 0.41), select(shH.lessThan(0.48), vec3(0.22, 0.38, 0.28),
     select(shH.lessThan(0.66), vec3(0.2, 0.3, 0.45), select(shH.lessThan(0.84), vec3(0.5, 0.42, 0.18), vec3(0.42, 0.16, 0.1)))));
-  const shBot: N = float(1).sub(smoothstep(0.04, 0.18, cell.y));
+  const shBot: N = float(1).sub(smoothstep(0.12, 0.54, fac.y));
   // Rust: a ragged band along the bottom rail plus blotches where the paint has failed (detail cavity + macro).
   const shRust: N = smoothstep(0.5, 0.75, D.b.mul(0.45).add(macro.r.mul(0.45)).add(shBot.mul(0.55)).add(dead.mul(0.15)));
   const rustCol: N = mix(vec3(0.3, 0.12, 0.04), vec3(0.2, 0.08, 0.03), macro.g);
   const shutterAlb: N = mix(shCol.mul(shutterStripes), rustCol, shRust.mul(0.9))
-    .mul(float(1).sub(grime.mul(0.35))).mul(mix(float(1), float(0.6), streak)).mul(mix(float(0.7), float(1), smoothstep(0.03, 0.3, cell.y)));
+    .mul(float(1).sub(grime.mul(0.35))).mul(mix(float(1), float(0.6), streak)).mul(mix(float(0.7), float(1), smoothstep(0.09, 0.9, fac.y)));
   const glassRefl: N = vec3(0.05, 0.04, 0.05).mul(fresnel.mul(0.8).add(0.08)).mul(float(1).sub(macro.r.mul(0.5)));
   const winAlb: N = pick(boarded, vec3(0.18, 0.12, 0.07), pick(shutter, shutterAlb, pick(broken, vec3(0.004), glassRefl)));
   const winRough: N = pick(boarded, float(0.9), pick(shutter, mix(float(0.45), float(0.85), shRust), pick(broken, float(1), float(0.05))));
-  const frameAlb: N = vec3(0.07, 0.07, 0.075);
+  // Frames vary per window (self-built: aluminium, white PVC, green-painted steel, dark timber).
+  const fk: N = fract(roomH.mul(31.7));
+  const frameAlb: N = select(fk.lessThan(0.35), vec3(0.32, 0.33, 0.34), select(fk.lessThan(0.55), vec3(0.55, 0.54, 0.5),
+    select(fk.lessThan(0.75), vec3(0.08, 0.16, 0.1), vec3(0.09, 0.06, 0.04)))).mul(float(1).sub(grime.mul(0.5)));
 
   // ---- outputs ----
   let albedo: N = base;

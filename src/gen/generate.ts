@@ -107,6 +107,8 @@ export function generateCity(opts: GenOptions, progress: Progress = () => undefi
     }
     h = fnv(h, noAo);
     h = fnv(h, q(c.fac, 1e4));
+    h = fnv(h, new Uint8Array(c.win.buffer));
+    h = fnv(h, new Uint8Array(c.wab.buffer));
     hAo = fnv(hAo, ao);
     h = fnv(h, new Uint8Array(c.index.buffer));
   }

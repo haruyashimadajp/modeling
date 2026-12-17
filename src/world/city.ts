@@ -41,7 +41,9 @@ export function buildCityScene(
     g.setAttribute('position', new THREE.BufferAttribute(c.position, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(c.normal, 3));
     g.setAttribute('surf', new THREE.BufferAttribute(c.surf, 4, true));
-    g.setAttribute('fac', new THREE.BufferAttribute(c.fac, 2));
+    g.setAttribute('fac', new THREE.BufferAttribute(c.fac, 4));
+    g.setAttribute('win', new THREE.BufferAttribute(c.win, 4, true));
+    g.setAttribute('wab', new THREE.BufferAttribute(c.wab, 4, true));
     g.setIndex(new THREE.BufferAttribute(c.index, 1));
     g.computeBoundingSphere();
     g.computeBoundingBox();

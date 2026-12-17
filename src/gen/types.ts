@@ -210,8 +210,12 @@ export interface ChunkData {
   normal: Float32Array;
   /** unorm8x4: matId/255, ao (short-range AO x sky term, for ambient), alive, sky visibility (for wetness) */
   surf: Uint8Array;
-  /** Facade coordinates per vertex: (bay coordinate along the wall, floor coordinate = y / FLOOR_H); -1 = none. */
+  /** Facade cell attributes per vertex (D7, see MeshBuilder.CellAttr): x, v, cell width, storey height (cw 0 = none). */
   fac: Float32Array;
+  /** unorm16x4: window half width, sill, head (mm), cell code. */
+  win: Uint16Array;
+  /** unorm16x4: window above: half width, centre offset (+32.768 m), sill (mm), unused. */
+  wab: Uint16Array;
   index: Uint32Array;
 }
 

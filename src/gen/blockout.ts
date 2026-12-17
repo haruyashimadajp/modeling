@@ -5,8 +5,9 @@
 import { Rng, hash3f } from './rng';
 import { dsin, dcos, dhypot } from './dmath';
 import type { MeshBuilder, ColliderBuilder, V3 } from './builder';
-import type { Circulation, HeroLight, Layout, Light, Rect, Tower, Walkway } from './types';
-import { BAY, FLOOR_H, HALF, MAT, rectW, rectD } from './types';
+import type { Circulation, Dir, HeroLight, Layout, Light, Rect, Tower, Walkway } from './types';
+import { BAY, FLOOR_H, HALF, MAT, opposite, rectW, rectD } from './types';
+import { emitFace, facePoint, layoutFace, planTower, shopLights, type FacadeContext, type FacadeFace, type Reservation, type TowerPlan } from './facade';
 import { CORE, coreFrame } from './circulation';
 import { openFaces, cantileverDepth, type OpenFace } from './massing';
 
@@ -14,9 +15,19 @@ export interface BlockoutOut {
   lights: Light[];
   heroLights: HeroLight[];
   water: number[];
+  facades: FacadeFace[];
+  facadeStats: { windows: number; geomWindows: number };
 }
 
 type Opening = { u0: number; u1: number; y0: number; y1: number };
+type SignSpec = { f: OpenFace; a: number; y0: number; blade: boolean; h: number; wdt: number; lit: boolean; ci: number };
+
+const NEON: [number, [number, number, number]][] = [
+  [MAT.EMISSIVE_CYAN, [0.2, 0.9, 1.0]],
+  [MAT.EMISSIVE_MAGENTA, [1.0, 0.2, 0.62]],
+  [MAT.EMISSIVE_AMBER, [1.0, 0.62, 0.15]],
+  [MAT.EMISSIVE_WARM, [1.0, 0.8, 0.6]],
+];
 
 const WALL_SEG = { segU: BAY, segV: FLOOR_H };
 
@@ -186,28 +197,60 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
   let groundAt = (x: number, z: number) => (x > pool.x0 && x < pool.x1 && z > pool.z0 && z < pool.z1 ? fy : 0);
 
   // ---------------------------------------------------------------------------------------------
-  // Towers
+  // Towers. Facade layout (D7): sign reservations are planned first (composition-critical, Phase 1 placement), so
+  // the facade generator never puts a window under a sign; then every tower wall is laid out as a cell grid.
+  const signPlan = planSigns();
+  const coveredBy = (t: Tower, d: Dir, plane: number, a: number, y: number): boolean => {
+    const p = facePoint(d, plane, a, y, 0.3);
+    if (t === S && p[0] > core.rect.x0 && p[0] < core.rect.x1 && p[2] > core.rect.z0 && p[2] < core.rect.z1) return true;
+    for (const o of layout.towers) {
+      if (o === t) continue;
+      const tier = o.tiers.find((ti) => y >= ti.y0 && y < ti.y1);
+      const r = tier ? tier.rect : null;
+      if (r && p[0] > r.x0 && p[0] < r.x1 && p[2] > r.z0 && p[2] < r.z1) return true;
+    }
+    return false;
+  };
+  const fctx: FacadeContext = { layout, circ, aliveAt: mb.aliveAt, signs: signPlan.res, covered: coveredBy };
+  const facadeFaces: FacadeFace[] = [];
+  const facStats = { windows: 0, geomWindows: 0 };
+  const openList = openFaces(layout);
+  const openAt = (t: Tower, d: Dir, plane: number, a: number): boolean =>
+    openList.some((f) => f.tower === t && f.face === d && Math.abs(f.plane - plane) < 0.6 && a > f.a0 - 0.3 && a < f.a1 + 0.3) ||
+    (d === 'S' && Math.abs(plane - HALF) < 1.3);
   for (const t of layout.towers) {
     if (t === C) continue;
     buildTowerShell(t, t === S ? core.rect : null);
   }
   buildCollapse(C);
 
+  /** A facade box: four laid-out walls (one skipped against the tower for cantilevers), roof, collider. */
+  function facadeBox(t: Tower, plan: TowerPlan, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, rows: number[], cantilever: Dir | null): void {
+    const walls: [Dir, number, number, number][] = [['E', x1, z0, z1], ['W', x0, z0, z1], ['S', z1, x0, x1], ['N', z0, x0, x1]];
+    for (const [d, plane, a0, a1] of walls) {
+      if (cantilever && d === opposite(cantilever)) continue;
+      const f = layoutFace(fctx, t, plan, d, plane, a0, a1, y0, y1, rows, (a) => openAt(t, d, plane, a), cantilever !== null);
+      const st = emitFace(mb, fctx, f, (c) => (c.band === 'ext' ? plan.extMat : plan.mat));
+      facStats.windows += st.windows;
+      facStats.geomWindows += st.geomWindows;
+      facadeFaces.push(f);
+    }
+    mb.face([(x0 + x1) / 2, y1, (z0 + z1) / 2], [1, 0, 0], [0, 0, -1], (x1 - x0) / 2, (z1 - z0) / 2, [0, 1, 0], MAT.ROOF, { segU: BAY, segV: BAY });
+    cb.box(x0, y0, z0, x1, y1, z1);
+  }
+
   function buildTowerShell(t: Tower, exclude: Rect | null): void {
-    // Facade family per tower (walls carry procedural windows + interior mapping).
-    const fam = hash3f(layout.seed, t.id, 77);
-    const facMat = t.role === 'annex' || fam < 0.3 ? MAT.FACADE_PLASTER : fam < 0.55 ? MAT.FACADE_TILE : MAT.FACADE_CONCRETE;
-    const wallBox = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => {
-      mb.box(x0, y0, z0, x1, y1, z1, facMat, { ...WALL_SEG, skip: ['ny'], facade: true, matTop: MAT.ROOF });
-      cb.box(x0, y0, z0, x1, y1, z1);
-    };
+    const plan = planTower(layout, t);
     for (let ti = 0; ti < t.tiers.length; ti++) {
       const tier = t.tiers[ti];
       const pieces = exclude ? subtractRect(tier.rect, exclude) : [tier.rect];
-      for (const p of pieces) wallBox(p.x0, tier.y0, p.z0, p.x1, tier.y1, p.z1);
-      // Floor bands (slab edges) every floor, skipping where the stair core sits.
-      for (let y = tier.y0 + FLOOR_H; y < tier.y1 - 0.5; y += FLOOR_H) {
-        edgeBoxes(tier.rect, y - 0.27, y - 0.02, 0.1, 0, MAT.SLAB, exclude, false);
+      for (const p of pieces) facadeBox(t, plan, p.x0, tier.y0, p.z0, p.x1, tier.y1, p.z1, plan.rows, null);
+      // Floor bands (slab edges) at every storey line, skipping where the stair core sits. The line where an
+      // extension starts is a heavier, deeper band (the old roof slab).
+      for (const y of plan.rows) {
+        if (y < tier.y0 + 0.5 || y > tier.y1 - 0.5) continue;
+        const ext = plan.extY !== null && Math.abs(y - plan.extY) < 1e-3;
+        edgeBoxes(tier.rect, y - (ext ? 0.42 : 0.27), y - 0.02, ext ? 0.2 : 0.1, 0, MAT.SLAB, exclude, false);
       }
       // Parapet / terrace edge.
       const top = tier.y1;
@@ -227,7 +270,9 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
       else if (c.face === 'W') [x0, x1, z0, z1] = [r.x0 - c.depth, r.x0, c.a0, c.a1];
       else if (c.face === 'S') [x0, x1, z0, z1] = [c.a0, c.a1, r.z1, r.z1 + c.depth];
       else [x0, x1, z0, z1] = [c.a0, c.a1, r.z0 - c.depth, r.z0];
-      wallBox(x0, c.y0, z0, x1, c.y1, z1);
+      const rows: number[] = [];
+      for (let y = c.y0; y <= c.y1 + 1e-3; y += FLOOR_H) rows.push(y);
+      facadeBox(t, plan, x0, c.y0, z0, x1, c.y1, z1, rows, c.face);
       // slab lip under and on top of the box
       mb.box(x0 - 0.06, c.y0 - 0.18, z0 - 0.06, x1 + 0.06, c.y0, z1 + 0.06, MAT.SLAB, { segU: BAY });
       mb.box(x0 - 0.04, c.y1, z0 - 0.04, x1 + 0.04, c.y1 + 0.5, z1 + 0.04, MAT.CONCRETE_DARK, { segU: BAY, skip: ['ny'] });
@@ -917,17 +962,10 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
   // Sign blanks on faces fronting open space (blockout for Phase 4 signage) + neon lights.
   // Blade signs project perpendicular to the wall in vertical stacks (3-15 m), so the overhead layering of
   // the alley and the courtyard's reflections are designed now; Phase 4 swaps the blanks for SDF neon.
+  // Planned before the towers (planSigns, D7 sign reservations); emitted here.
   {
-    const tr = new Rng(layout.seed, 4000);
-    const neon: [number, [number, number, number]][] = [
-      [MAT.EMISSIVE_CYAN, [0.2, 0.9, 1.0]],
-      [MAT.EMISSIVE_MAGENTA, [1.0, 0.2, 0.62]],
-      [MAT.EMISSIVE_AMBER, [1.0, 0.62, 0.15]],
-      [MAT.EMISSIVE_WARM, [1.0, 0.8, 0.6]],
-    ];
-    const cw = circ.walkways.find((w) => w.kind === 'catwalk')!;
-    const sign = (f: OpenFace, a: number, y0: number, blade: boolean, h: number, wdt: number, lit: boolean): void => {
-      const [mat, col] = neon[tr.int(0, neon.length - 1)];
+    const sign = (f: OpenFace, a: number, y0: number, blade: boolean, h: number, wdt: number, lit: boolean, ci: number): void => {
+      const [mat, col] = NEON[ci];
       const nx = f.face === 'E' ? 1 : f.face === 'W' ? -1 : 0;
       const nz = f.face === 'S' ? 1 : f.face === 'N' ? -1 : 0;
       const plane = f.plane;
@@ -987,6 +1025,15 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
         }
       }
     };
+    for (const sp of signPlan.specs) sign(sp.f, sp.a, sp.y0, sp.blade, sp.h, sp.wdt, sp.lit, sp.ci);
+  }
+
+  /** Sign placement (Phase 1 logic, same random stream): specs to emit later and reservations per tower face. */
+  function planSigns(): { specs: SignSpec[]; res: Map<string, Reservation[]> } {
+    const tr = new Rng(layout.seed, 4000);
+    const specs: SignSpec[] = [];
+    const res = new Map<string, Reservation[]>();
+    const cw = circ.walkways.find((w) => w.kind === 'catwalk')!;
     for (const f of openFaces(layout)) {
       const t = f.tower;
       if (t === C) continue;
@@ -1013,7 +1060,15 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
           // Courtyard faces below 10 m and the stair tower's gap face are always lit: the courtyard reflection
           // and the bridge view are composed around them.
           const mustLight = f.kind === 'courtyard' || (f.kind === 'gap' && t === S);
-          if (!blocked) sign(f, a, y, blade, h, wdt, mustLight || tr.chance(0.88 * alive));
+          if (!blocked) {
+            const lit = mustLight || tr.chance(0.88 * alive);
+            const ci = tr.int(0, NEON.length - 1);
+            specs.push({ f, a, y0: y, blade, h, wdt, lit, ci });
+            const th = blade ? 0.22 : 0.18;
+            const key = `${t.id}:${f.face}`;
+            if (!res.has(key)) res.set(key, []);
+            res.get(key)!.push(blade ? { a0: a, a1: a + th, y0: y, y1: y + h + 0.3 } : { a0: a, a1: Math.min(f.a1 - 0.2, a + wdt), y0: y, y1: y + h });
+          }
           y = f.kind === 'gap' ? y + gapStep : y1 + tr.range(0.7, 2.6);
         }
         const dense = f.kind === 'courtyard' ? 0.65 : 1;
@@ -1022,6 +1077,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
         a += blade ? Math.max(1.02, tr.range(0.9, 2.2) * dense) : (wdtUsed + tr.range(0.6, 1.8)) * dense;
       }
     }
+    return { specs, res };
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1043,11 +1099,9 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
   }
 
   // Entry: a sodium lamp on the street face of a tower at the alley mouth (street faces carry no signs, so it
-  // never clips one), and lit ground-floor shopfront panels a few metres in (Phase 3's facade generator replaces
-  // these with real recessed shopfronts).
+  // never clips one). (The lit shopfronts and their spill lights now come from the facade layout, below.)
   {
     const a = layout.alleys[layout.alleys.length > 1 ? 1 : 0];
-    const tr = new Rng(layout.seed, 6000);
     let lampDone = false;
     for (const side of [-1, 1]) {
       const wx = side < 0 ? a.x0 : a.x1;
@@ -1066,15 +1120,6 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
         mb.box(lx - 0.12, 4.42, lz + 0.74, lx + 0.12, 4.45, lz + 1.06, MAT.EMISSIVE_AMBER, { skip: ['py'] });
         lights.push({ pos: { x: lx, y: 4.2, z: lz + 0.9 }, color: [1.0, 0.5, 0.16], intensity: 7, distance: 13, priority: 5, kind: 'sodium' });
         lampDone = true;
-      }
-      for (let k = 0; k < 2; k++) {
-        const z1 = Math.min(wall.rect.z1, HALF) - tr.range(2.5, 4) - k * tr.range(3, 4.5);
-        const z0 = z1 - tr.range(1.8, 2.6);
-        if (z0 < Math.max(wall.rect.z0, a.z0) + 0.5) break;
-        // (Phase 2: the facade material renders the lit shopfronts; only their light spill on the ground remains.)
-        // The spill source sits inside the shop (0.5 m behind the facade, ceiling height): it still lights the street
-        // and the opposite wall, but N.L < 0 on the shopfront itself, so its glass shows no sourceless highlight.
-        lights.push({ pos: { x: px - n * 0.5, y: 2.4, z: (z0 + z1) / 2 }, color: [1.0, 0.72, 0.45], intensity: 4, distance: 7, priority: 4, kind: 'tungsten' });
       }
     }
     if (!lampDone) {
@@ -1158,6 +1203,9 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     }
   }
 
+  // Lit shopfronts near the route spill onto the street (D7: the lights sit at the generator's lit shop cells).
+  shopLights(facadeFaces, circ, lights as never);
+
   // Hero lights for the collapse (see below).
   const heroLights: HeroLight[] = [];
   {
@@ -1193,5 +1241,5 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     });
   }
 
-  return { lights, heroLights, water };
+  return { lights, heroLights, water, facades: facadeFaces, facadeStats: facStats };
 }

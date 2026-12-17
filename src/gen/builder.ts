@@ -3,7 +3,7 @@
 // ColliderBuilder emits a triangle soup for the collision BVH. Both are plain arrays: worker friendly.
 
 import type { ChunkData, Vec3 } from './types';
-import { CHUNK, CHUNK_Y, FLOOR_H } from './types';
+import { CHUNK, CHUNK_Y } from './types';
 
 const FAR = 48;
 import { dhypot, dsin, dcos } from './dmath';
@@ -15,6 +15,8 @@ class Acc {
   nrm: number[] = [];
   surf: number[] = [];
   fac: number[] = [];
+  win: number[] = [];
+  wab: number[] = [];
   idx: number[] = [];
   cx: number;
   cy: number;
@@ -32,15 +34,29 @@ export interface FaceOpts {
   segV?: number;
   /** Override the alive value (0..1) instead of sampling the zone function. */
   alive?: number;
-  /** Emit facade coordinates (windows): u in bays (wall length split into ~1.2 m bays), v = y / FLOOR_H. */
-  facade?: boolean;
 }
+
+/**
+ * Per-cell facade attributes (D7, written by the facade generator, read by the material):
+ *   fac = (x, v, cw, ch): metres from the window centre along the wall (to the right seen from outside) and above
+ *         the storey floor; cell width and storey height (cw = 0: not a facade cell)
+ *   win = (halfW, sill, head, code) and wab = (above window half width, its centre offset, its sill), metres.
+ * win/wab are stored as unorm16 (mm; the offset biased by 32.768 m; the code is an integer < 65536).
+ */
+export interface CellAttr {
+  cw: number;
+  ch: number;
+  win: [number, number, number, number];
+  wab: [number, number, number];
+}
+
+const mm = (v: number) => Math.max(0, Math.min(65535, Math.round(v * 1000)));
 
 export class MeshBuilder {
   private chunks = new Map<string, Acc>();
   quads = 0;
 
-  private aliveAt: (x: number, y: number, z: number) => number;
+  readonly aliveAt: (x: number, y: number, z: number) => number;
   constructor(aliveAt: (x: number, y: number, z: number) => number) {
     this.aliveAt = aliveAt;
   }
@@ -61,7 +77,7 @@ export class MeshBuilder {
   }
 
   /** Raw quad, corners CCW seen from the normal side. */
-  rawQuad(p0: V3, p1: V3, p2: V3, p3: V3, n: V3 | V3[], mat: number, alive?: number, fac?: [number, number][]): void {
+  rawQuad(p0: V3, p1: V3, p2: V3, p3: V3, n: V3 | V3[], mat: number, alive?: number, cell?: { uv: [number, number][]; a: CellAttr }, ao = 1): void {
     const cx = (p0[0] + p1[0] + p2[0] + p3[0]) / 4;
     const cy = (p0[1] + p1[1] + p2[1] + p3[1]) / 4;
     const cz = (p0[2] + p1[2] + p2[2] + p3[2]) / 4;
@@ -74,13 +90,39 @@ export class MeshBuilder {
       const nk = (Array.isArray(n[0]) ? (n as V3[])[k] : n) as V3;
       a.nrm.push(nk[0], nk[1], nk[2]);
       const al = alive ?? this.aliveAt(p[0], p[1], p[2]);
-      // ao and sky are filled by the AO bake (255 = open until baked)
-      a.surf.push(mat, 255, Math.round(al * 255), 255);
-      if (fac) a.fac.push(fac[k][0], fac[k][1]);
-      else a.fac.push(-1, -1);
+      // y: per-module local AO (PLAN §5.4 layer b, 255 = open; the legacy per-vertex bake overwrites it), w: sky
+      a.surf.push(mat, Math.round(ao * 255), Math.round(al * 255), 255);
+      if (cell) {
+        a.fac.push(cell.uv[k][0], cell.uv[k][1], cell.a.cw, cell.a.ch);
+        a.win.push(mm(cell.a.win[0]), mm(cell.a.win[1]), mm(cell.a.win[2]), cell.a.win[3]);
+        a.wab.push(mm(cell.a.wab[0]), mm(cell.a.wab[1] + 32.768), mm(cell.a.wab[2]), 0);
+      } else {
+        a.fac.push(0, 0, 0, 0);
+        a.win.push(0, 0, 0, 0);
+        a.wab.push(0, 0, 0, 0);
+      }
     }
     a.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
     this.quads++;
+  }
+
+  /**
+   * Facade cell quad (D7). With `orient`, the corner order is flipped when it is not CCW seen from the normal side
+   * (reveals are built from face coordinates whose handedness depends on the wall direction).
+   */
+  cellQuad(p: V3[], n: V3, mat: number, uv: [number, number][], a: CellAttr, ao = 1, orient = false): void {
+    let q = p;
+    let t = uv;
+    if (orient) {
+      const e1 = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
+      const e2 = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
+      const c = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+      if (c[0] * n[0] + c[1] * n[1] + c[2] * n[2] < 0) {
+        q = [p[0], p[3], p[2], p[1]];
+        t = [uv[0], uv[3], uv[2], uv[1]];
+      }
+    }
+    this.rawQuad(q[0], q[1], q[2], q[3], n, mat, undefined, { uv: t, a }, ao);
   }
 
   /** Face centred at c with half-axes u (length hu) and v (length hv); u x v must equal n. */
@@ -88,8 +130,6 @@ export class MeshBuilder {
     if (hu <= 1e-4 || hv <= 1e-4) return;
     const su = Math.max(1, Math.ceil((hu * 2) / (o.segU ?? 1e9) - 1e-6));
     const sv = Math.max(1, Math.ceil((hv * 2) / (o.segV ?? 1e9) - 1e-6));
-    // Facade coordinates: the wall is split into whole bays of ~1.2 m so windows never straddle a corner.
-    const bayW = (hu * 2) / Math.max(1, Math.round((hu * 2) / 1.2));
     for (let j = 0; j < sv; j++) {
       const v0 = -hv + (2 * hv * j) / sv;
       const v1 = -hv + (2 * hv * (j + 1)) / sv;
@@ -101,11 +141,7 @@ export class MeshBuilder {
           c[1] + u[1] * uu + v[1] * vv,
           c[2] + u[2] * uu + v[2] * vv,
         ];
-        if (o.facade) {
-          const q = [P(u0, v0), P(u1, v0), P(u1, v1), P(u0, v1)];
-          const F = (uu: number, p: V3): [number, number] => [(uu + hu) / bayW, p[1] / FLOOR_H];
-          this.rawQuad(q[0], q[1], q[2], q[3], n, mat, o.alive, [F(u0, q[0]), F(u1, q[1]), F(u1, q[2]), F(u0, q[3])]);
-        } else this.rawQuad(P(u0, v0), P(u1, v0), P(u1, v1), P(u0, v1), n, mat, o.alive);
+        this.rawQuad(P(u0, v0), P(u1, v0), P(u1, v1), P(u0, v1), n, mat, o.alive);
       }
     }
   }
@@ -120,7 +156,7 @@ export class MeshBuilder {
     const hy = (y1 - y0) / 2;
     const hz = (z1 - z0) / 2;
     const s = o.skip ?? [];
-    const wall = { segU: o.segU, segV: o.segV, alive: o.alive, facade: o.facade };
+    const wall = { segU: o.segU, segV: o.segV, alive: o.alive };
     const flat = { segU: o.segU, segV: o.segU, alive: o.alive };
     if (!s.includes('px')) this.face([x1, cy, cz], [0, 0, -1], [0, 1, 0], hz, hy, [1, 0, 0], mat, wall);
     if (!s.includes('nx')) this.face([x0, cy, cz], [0, 0, 1], [0, 1, 0], hz, hy, [-1, 0, 0], mat, wall);
@@ -198,6 +234,8 @@ export class MeshBuilder {
         normal: new Float32Array(a.nrm),
         surf: new Uint8Array(a.surf),
         fac: new Float32Array(a.fac),
+        win: new Uint16Array(a.win),
+        wab: new Uint16Array(a.wab),
         index: new Uint32Array(a.idx),
       });
     }
