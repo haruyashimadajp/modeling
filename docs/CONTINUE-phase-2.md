@@ -2,25 +2,19 @@
 
 For a new implementation session taking over from where the previous one stopped. It covers what is done, what is
 still open, how to run the review loop, and the traps the previous session hit. `PROGRESS.md` has the full review
-logs; `docs/HANDOFF-phase-2.md` is the (draft) report for the planning session; `PLAN.md` is the spec.
+logs; `docs/HANDOFF-phase-2.md` is the report for the planning session; `PLAN.md` is the spec.
 
 Branch: `ccr-10568e85-q1jczq` (push only there; no PRs unless the owner asks). three.js is pinned at 0.187.0.
-State at the time of writing: last commit before this file `244d9df`; working tree clean, everything pushed.
+State at the time of writing: Phase 2 is finished (code at `4be4d14`, docs and final shots in the commits after it).
 
 ## 1. Where things stand
 
-- **Phase 1.5** (determinism, clustered lighting, reversed-Z, docs): done; three review rounds closed it
-  (`PROGRESS.md`, "Phase 1.5" and "Review round 3 (Phase 1.5, final) and Phase 2 review round 1").
-- **Phase 2** (materials, weathering, wetness, POM, interior mapping, SSR + planar flood, three-layer AO): built.
-  - Review round 1 (engineer + art): done, all critical/major findings fixed (commits `83d883c`, `ce166bc`).
-  - Review round 2, **engineer**: done, both majors and most minors fixed (`59ca64e`, `6ef85cb`), logged in
-    `PROGRESS.md` "Phase 2 review round 2".
-  - Review round 2, **art**: **not done.** The reviewer was started on renders of `ce166bc` and was cut off by a
-    usage limit before reporting. Nothing from it exists. Redo it (section 3).
-  - Bake times and light counts were re-measured on the round-2 code (`PROGRESS.md` "Measured").
-- Acceptance status for Phase 2 has **not** been written into `PROGRESS.md` yet, final shots have **not** been
-  taken, and `docs/HANDOFF-phase-2.md` still has two placeholders (`REVIEW_STATUS_PLACEHOLDER`,
-  `DECISIONS_PLACEHOLDER`).
+- **Phase 1.5**: done; three review rounds closed it.
+- **Phase 2**: done; three review rounds (logs in `PROGRESS.md`, "Phase 2 review round 1/2/3"), acceptance status in
+  `PROGRESS.md` "Acceptance (Phase 2)", final shots in `docs/shots/phase-2/`, handoff in
+  `docs/HANDOFF-phase-2.md` (complete). What is left of the look is listed under "Known issues" in `PROGRESS.md`.
+- The next step belongs to the owner / planning session: the decisions in HANDOFF section 7 and the Mac checks in
+  section 6. Keep this file as the how-to and trap list for the next implementation session.
 
 ## 2. Owner's standing instructions (still in force)
 
@@ -54,27 +48,12 @@ Phase 2 acceptance (judged on the renders):
 Round-1 art verdict was: criterion 1 partial (weathering, rooftop), 2 pass, 3 pass. Round-1 fixes were checked by
 the previous session on 16-frame renders only, not by a reviewer.
 
-## 3. Next steps, in order
+## 3. Next steps
 
-1. **Phase 2 review round 2, art** (round 2's engineer half is done). Make a fresh protocol render set from a clean
-   export of HEAD (the `ce166bc` renders predate the round-2 engineering fixes) and start a fresh art reviewer on
-   it. Give it: PLAN.md, the round-1 art findings in PROGRESS (R1-x / R2-1..R2-15 with what was done), and ask for
-   fixed/partly/not fixed per finding, new findings with severity, a verdict per acceptance criterion and a
-   per-view grade. Keep the reviewer read-only and tell it not to render.
-2. Fix its critical/major findings (+ cheap minors), log them. If majors remain, run round 3 with a fresh pair
-   (engineer + art); that is the last round. Leftovers go to "Known issues".
-3. Write the Phase 2 acceptance status in `PROGRESS.md` (per criterion, honest).
-4. Final shots: `node tools/shoot.mjs --preset=low --seed=1 --frames=64 --phase=2` (writes
-   `docs/shots/phase-2/*.jpg`; check sizes ≤ ~300 KB). Also refresh `docs/shots` only through `--phase`.
-5. Fill the HANDOFF placeholders:
-   - `REVIEW_STATUS_PLACEHOLDER`: rounds run per phase, what passed, what is left (from PROGRESS).
-   - `DECISIONS_PLACEHOLDER`, candidates: box mapping vs full triplanar (deviation 4.1); GTAO applied to the lit
-     result at 65 % (4.2); the 0.35 direct-light roughness floor vs area-light lobes in Phase 4; Photo material
-     resolution 1024 vs 2048 (~490 MB); whether the AO volume counts toward the load-time budget (and the High
-     bake is over budget without overlap); facade ownership in Phase 3 (procedural windows in the material vs
-     window/frame modules aligned to the ~1.2 m bay / 3 m floor grid); shared review renders and combined review
-     rounds (deviation 4.7).
-6. Push, then the short final report to the owner.
+Phase 2 is closed. For a later phase, follow the same loop: implement, check renders, then review rounds per the
+protocol above (fresh engineer + art pair each round, up to three), acceptance status, final shots with `--phase=N`
+(`docs/shots/phase-N/*.jpg`, ≤ ~300 KB each), a handoff in the same format as `docs/HANDOFF-phase-2.md`, push, and a
+short final report.
 
 ## 4. How to run things
 

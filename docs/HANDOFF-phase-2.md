@@ -9,7 +9,19 @@ last commit is the doc update itself).
 
 ## 1. Status
 
-REVIEW_STATUS_PLACEHOLDER
+- **Phase 1.5**: done; closed after three review rounds (the third shared with Phase 2 round 1).
+- **Phase 2**: done; three review rounds (fresh engineer + art pair each round, art on a clean-export render set).
+  Round 3 had no critical findings; its two art majors (window-less sill washes, blank shop side walls) and the
+  engineering major (the "geometric" normal was the shading normal) were fixed and checked with re-renders.
+  Remaining minors are in PROGRESS.md under Known issues.
+- **Acceptance (Phase 2)**:
+  1. Wet, weathered materials in all seven views at Low: **partial**. Material identity and wetness read
+     everywhere; weathering is still weak on the rooftop floor, shutters, market stalls and stair core.
+  2. Lit windows read as rooms: **pass**.
+  3. No visible texture repetition at 5-30 m: **pass**.
+  4. Load-time bake ≤ 3 s headless: **pass with the overlap** (0.05-0.06 s Low / 1.26-1.38 s High after
+     generation; see section 3).
+- Final shots: `docs/shots/phase-2/*.jpg` (seed 1, Low, 64 frames, commit 4be4d14 code).
 
 Everything was verified only on software WebGPU (SwiftShader) in a 4-core container, mostly at the Low preset,
 with High rendered once per review round. **No performance number has been measured on real hardware.**
@@ -56,12 +68,13 @@ with High rendered once per review round. **No performance number has been measu
 - AO: (a) 3D AO + sky volume baked in the worker; (b) `surf.y` vertex channel multiplied in (Phase 3 modules write
   it); (c) GTAO at half resolution from the scene pass's depth/normal MRT, applied in post. Layers (a)/(b) are read
   through `src/materials/ao.ts`; (c) is screen space by nature.
-- **Measured bake times** (headless, software WebGPU, seed 1, final Phase 2 code): material bake 2.7-2.8 s at Low
-  and 4.0-4.4 s at High. It runs on the GPU while the worker generates, so it adds **0.07-0.08 s (Low) /
-  1.4-1.5 s (High)** to load time after generation (acceptance: ≤ 3 s). The AO volume adds 1.0-1.4 s inside
-  generation (full generation 1.5-1.7 s). If the AO volume is counted as load-time baking too, Low adds ~1.1-1.5 s
-  and High ~2.4-2.9 s; standalone (no overlap) the material bake alone is 2.7 s (Low) / 4.0-4.4 s (High), over
-  budget at High. So the acceptance holds only with the overlap, and real-GPU numbers will differ.
+- **Measured bake times** (headless, software WebGPU, seed 1, final commit 4be4d14, 3 runs Low / 2 High, idle
+  machine): material bake 2.06-2.31 s at Low and 3.40-3.49 s at High. It runs on the GPU while the worker
+  generates (generation 1.1-1.4 s), so it adds **0.05-0.06 s (Low) / 1.26-1.38 s (High)** to load time after
+  generation (acceptance: ≤ 3 s). The AO volume adds 1.0-1.4 s inside generation (earlier measurement). If the AO
+  volume is counted as load-time baking too, Low adds ~1.1-1.5 s and High ~2.3-2.8 s; standalone (no overlap) the
+  High material bake alone (3.4-3.5 s) is over budget. So the acceptance holds only with the overlap, and real-GPU
+  numbers will differ.
 
 ## 4. Deviations from PLAN.md (need acknowledgement)
 
@@ -100,7 +113,8 @@ with High rendered once per review round. **No performance number has been measu
    (~1.2 m bays, 3 m floors) or replace the procedural windows; plan which.
 4. **Interior mapping is procedural per material**; if Phase 3 adds real window geometry, the room shader should
    move to a glass material on those modules.
-5. **Headless review cost**: ~2 h per protocol render set. Budget review rounds accordingly.
+5. **Headless review cost**: a protocol render set takes ~45 min on an idle machine and up to ~2 h when anything
+   else runs (renders, tests, a reviewer running test:gen). Budget review rounds accordingly.
 6. **ClusteredLighting tile size** is chosen at start-up from the internal resolution; a large window resize keeps
    the old size until reload.
 
@@ -120,7 +134,19 @@ with High rendered once per review round. **No performance number has been measu
 
 ## 7. Decisions requested
 
-DECISIONS_PLACEHOLDER
+1. **Box mapping instead of full triplanar** (deviation 1): accept, or ask for full triplanar everywhere (3x the
+   base/detail samples).
+2. **GTAO on the lit result** (deviation 2) instead of indirect-only AO: accept as the night-scene rule, or keep it
+   physically correct and accept that it is invisible.
+3. **Direct-light roughness floor 0.35** (deviation 3): accept, or replace with real area lights later (Phase 4).
+4. **Photo material resolution**: 1024 px now; 2048 px would hold ~490 MB of texture arrays. Decide in Phase 7.
+5. **Load budget accounting**: does the AO volume bake count toward "bake adds ≤ 3 s"? With it, High is ~2.3-2.8 s
+   on software WebGPU and only fits because the material bake overlaps generation. Measure on the Mac first.
+6. **Facade ownership in Phase 3**: Phase 3 modules either align to the material's procedural bay grid (~1.2 m
+   bays, 3 m floors) or replace the procedural windows with geometry plus a glass/room material (risk 3/4).
+7. **Shared review renders and combined rounds** (deviation 7): keep for later phases?
+8. **POM**: keep at High/Photo, or drop it if the Mac check shows it costs more than it shows (it was
+   imperceptible in every software review render).
 
 ## 8. Where things are
 

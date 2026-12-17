@@ -396,11 +396,12 @@ level with neighbouring facades and lamp pools ~4.8:1 against slabs, Low reflect
 - **Direct-light roughness floor** (0.35) in the uber material's lighting model: point lights stand in for area
   sources and otherwise became sourceless pinpoints on glass/puddles (review finding).
 
-### Measured (headless, software WebGPU in this container; seed 1; commit 6ef85cb, after review round 2)
-- Material bake: Low 512 px **2.7-2.8 s**, High 1024 px **4.0-4.4 s** (round 1's crack networks and two-scale
-  rubble added ~0.7 s; before them 2.0-2.1 / 3.6-3.7 s). It runs on the GPU while the worker generates, so the
-  load time it adds after generation is **0.07-0.08 s at Low, 1.4-1.5 s at High** (acceptance: <= 3 s). 3 runs
-  Low, 2 High; the machine was idle apart from a reviewer reading images.
+### Measured (headless, software WebGPU in this container; seed 1; final commit 4be4d14)
+- Material bake: Low 512 px **2.06-2.31 s**, High 1024 px **3.40-3.49 s**. It runs on the GPU while the worker
+  generates (generation 1.09-1.26 s Low, 1.34-1.36 s High in these runs), so the load time it adds after
+  generation is **0.05-0.06 s at Low, 1.26-1.38 s at High** (acceptance: <= 3 s). 3 runs Low, 2 High, idle
+  machine. The same measurement at 6ef85cb (machine shared with a reviewer) gave 2.7-2.8 / 4.0-4.4 s bake and
+  0.07-0.08 / 1.4-1.5 s added; the recipes changed little since, so most of that difference is machine load.
 - AO volume bake (worker, part of generation): 1.0-1.4 s (earlier measurement; geometry since changed only on the
   rooftop); full generation 1.5-1.7 s.
 - Lights: 286 on seed 1 (280 / 217 on seeds 2 / 3; review round 1 added the rooftop pole lamp, festoon and a second
@@ -589,7 +590,7 @@ Engineer (B): 0 critical, 1 major, 9 minor. tsc clean; `test:gen` all 8 seeds pa
   comment corrected.
 - [B min] Streak break-up stepped at 45 cm column borders and sill-end streaks ran past their bay -> break-up
   blended across columns; sill-end width from its own hash bit, clamped to the window-end-to-bay-border gap.
-  Sill streaks without a window above (~8 % of bays): deferred (Known issues).
+  Sill streaks without a window above: fixed in the round-3 art pass below.
 - [B min] Non-facade sky gate had become a near-step (stair-core walls by openings could streak) -> ramp 0.03-0.2
   and painted walls excluded.
 - [B min] Roof tide-marks also hit open streets -> gated to above 2.5-5 m like the roof moss.
@@ -599,6 +600,49 @@ Engineer (B): 0 critical, 1 major, 9 minor. tsc clean; `test:gen` all 8 seeds pa
   term added; width from an independent hash bit.
 - [B min] Stale docs (What was built, HANDOFF section 3, CONTINUE state; bake times labelled as final) -> updated;
   bake re-measured on the final commit below.
+
+Art (A), on a clean-export set of f0bd9d1 (before the engineering fixes above). Criteria: 1 PARTIAL, 2 PASS (with a
+caveat), 3 PASS. Grades: courtyard B, entry B-, market B-, stairwell B-, bridge B-, collapse C+, rooftop C.
+0 critical, 2 major, 7 minor.
+- Round-2 items: streaks now read on the bridge and collapse facades, soot hangs in fingers, still faint on the
+  courtyard's main facade and the entry's left wall (partly); shutters show their own colours, wear doesn't show at
+  Low (partly); entry puddle confetti gone, an SSR-miss hole remains (mostly); rooftop floor unchanged (not fixed);
+  rust pits fixed; painted-metal chips mostly fixed; plaster fixed; shop variety fixed with a regression (major 2);
+  flood wobble smooth (partly); asphalt fixed; cracks not visible at these distances; moss not reading as green.
+- [A maj] Hard-edged dark rectangles under bays without a window (seed 3 entry): the round-2 sill wash was a
+  boolean box under every sill position, not gated on the window -> wash removed; sill-end streaks gated on the
+  window above with the same hash and threshold the window classification uses, and faded in below the sill.
+  Verified on seed 3 entry.
+- [A maj] Drinks shops and noodle bars blank from an alley (content only on the back wall; seed 1 entry's hero shop
+  was an empty cyan box) -> coolers along the side walls too, noodle bars get the high counter on the side walls,
+  a strip of posters and tungsten light; cooler backlight dimmed with dark shelf lips (the first version glowed like
+  a light panel). Verified on seed 1 entry.
+- [A min] Concrete reads as stucco under raking light -> detail normal eased to 55 % at grazing view angles.
+- [A min] Flood still a clean mirror -> reflectance 0.25-0.75 -> 0.18-0.6 with fresnel. Scum/oil patches and a
+  blurred reflection: Phase 4 (reflections).
+- [A min] Rooftop floor featureless -> roof tide-marks stronger (threshold 0.5-0.78 -> 0.45-0.72, weight 0.85).
+  Screed/membrane variant with seams: deferred to Phase 3 (roof modules).
+- [A min, deferred] Shutter wear invisible at Low (trapezoid slat profile, dents, higher rust band); rust tank one
+  colour (the run-off wash bug fixed above was part of it); SSR-miss black holes in near puddles (fallback to the
+  environment: Phase 4); formwork joints on narrow collapse members read as a grid at 20-40 m; pristine stair
+  treads. All in Known issues.
+- Shader check after the fixes: 15 material texture fetches at Low (22 incl. lighting and shadows), ~1.5k lines,
+  every dpdx/dpdy/fwidth at function scope.
+
+### Acceptance (Phase 2)
+
+1. At Low, all seven views read as wet, weathered concrete, metal, tile and asphalt at night: **partial.** Material
+   identity and wetness read in all seven views (reviewed in rounds 2 and 3); weathering reads on the bridge,
+   collapse and entry facades but stays weak on the rooftop floor, the shutters, the market stalls and the stair
+   core, and moss doesn't read as green under the coloured light. Final shots: `docs/shots/phase-2/`.
+2. Lit windows read as rooms: **pass.** Upper floors (depth, ceiling pools, tubes, curtains) in rounds 2 and 3;
+   shops after the round-3 side-wall fix (verified on the entry view).
+3. No visible texture repetition at 5-30 m: **pass** (rounds 2 and 3; the remaining regular grids are deliberate
+   joints, one borderline case on narrow collapse members).
+4. Load-time bake adds <= 3 s headless: **pass, with the overlap.** 0.05-0.06 s (Low) / 1.26-1.38 s (High) after
+   generation on 4be4d14. The material bake alone takes 2.1-2.3 s (Low) / 3.4-3.5 s (High), so High would be over
+   budget without the overlap with generation; counting the AO volume bake inside generation (1.0-1.4 s, earlier
+   measurement) keeps Low under 3 s and puts High at about 2.3-2.8 s. Software WebGPU only.
 
 ## Decisions
 
@@ -662,3 +706,15 @@ Engineer (B): 0 critical, 1 major, 9 minor. tsc clean; `test:gen` all 8 seeds pa
   extending `src/core/stats.ts`.
 - ClusteredLighting's tile size is chosen once at start-up from the internal height; a large window resize keeps
   the old tile size (more clusters, more memory) until reload.
+- Phase 2 look, left after review round 3 (see the round logs):
+  - POM is imperceptible in software renders; whether it earns its 8/16 taps needs real hardware.
+  - Weathering is weak on the rooftop floor, shutters (no visible wear at Low), market stalls and the stair core
+    (pristine treads); cracks don't show at 5-30 m; moss doesn't read as green under the coloured lights.
+  - Flood still reads as a clean dark mirror (scum, oil, blurred reflection: Phase 4). Near puddles show black
+    holes where SSR misses (environment fallback: Phase 4). SSR stair-steps on the market paving.
+  - Rust tank is one colour (two-tone scale + paint remnants wanted). Formwork joints on narrow collapse members
+    read as a grid at 20-40 m.
+  - Black rubble masses (seed 2/3 courtyard, seed 1 courtyard right) and the near-black lower collapse on seeds
+    2/3 (mean luma 17-20): lighting and dressing, Phase 3/6.
+  - Tarps unchanged since Phase 1; festoon bulbs read as squares; market stalls are plain boxes (Phase 3 props).
+  - Noodle bars are still sparse inside (counter, posters, menu board only).
