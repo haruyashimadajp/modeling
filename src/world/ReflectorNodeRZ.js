@@ -404,6 +404,10 @@ class ReflectorBaseNode extends Node {
 			// projection on the first reflection render and drops the oblique clip (review finding).
 			virtualCamera._reversedDepth = camera.reversedDepth;
 
+			// PROJECT: the reflection draws layer 0 only. Detail chunks (city.ts DETAIL_LAYER: cables, clutter, small
+			// modules) are not drawn a second time into the flood mirror.
+			virtualCamera.layers.set( 0 );
+
 			this.virtualCameras.set( camera, virtualCamera );
 
 		}
@@ -464,6 +468,12 @@ class ReflectorBaseNode extends Node {
 	updateBefore( frame ) {
 
 		if ( this.bounces === false && _inReflector ) return false;
+
+		// PROJECT: skip the reflection pass while the mirror mesh (occlusionTest = true, city.ts) was fully hidden
+		// behind other geometry in the previous frame of this render context. The pool is enclosed by towers, so from
+		// most of the walk it is in the frustum but not on screen, and the pass costs a second draw of every chunk.
+		// When it comes back into view the mirror shows one frame of the last reflection.
+		if ( frame.object && frame.object.occlusionTest === true && frame.renderer.isOccluded( frame.object ) ) return false;
 
 		_inReflector = true;
 

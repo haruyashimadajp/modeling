@@ -17,6 +17,12 @@ import { reflector } from './ReflectorNodeRZ.js';
  * fades out between 30 and 42 m.
  */
 export const DETAIL_RANGE = 30;
+/**
+ * Detail chunks live on this layer only. The main camera enables it (update()); the planar reflection's virtual camera
+ * keeps the default mask (layer 0), so detail is not drawn a second time into the flood reflection. Measured at entry,
+ * seed 1, Low: the reflection pass was ~45 % of the frame's triangles.
+ */
+export const DETAIL_LAYER = 1;
 
 export interface CityScene {
   group: THREE.Group;
@@ -66,7 +72,10 @@ export function buildCityScene(
     mesh.castShadow = c.key !== 'far' && !c.detail;
     group.add(mesh);
     meshes.push(mesh);
-    if (c.detail) details.push(mesh);
+    if (c.detail) {
+      mesh.layers.set(DETAIL_LAYER);
+      details.push(mesh);
+    }
   }
   // Water surfaces (flooded courtyard): planar reflection wobbled by rain ripples (rain.ts).
   for (let i = 0; i < city.water.length; i += 5) {
@@ -107,6 +116,8 @@ export function buildCityScene(
     w.rotation.x = -Math.PI / 2;
     w.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
     w.name = 'water';
+    // Occlusion query: the reflector skips its pass while the pool is hidden (ReflectorNodeRZ updateBefore).
+    w.occlusionTest = true;
     group.add(w);
     waters.push({ mesh: w, on: waterMat, off: plainWater });
   }
@@ -116,6 +127,7 @@ export function buildCityScene(
     group,
     meshes,
     update(camera: THREE.Camera) {
+      camera.layers.enable(DETAIL_LAYER);
       const p = camera.position;
       for (const m of details) {
         box.copy(m.geometry.boundingBox!);
