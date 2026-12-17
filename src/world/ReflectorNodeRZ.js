@@ -404,8 +404,8 @@ class ReflectorBaseNode extends Node {
 			// projection on the first reflection render and drops the oblique clip (review finding).
 			virtualCamera._reversedDepth = camera.reversedDepth;
 
-			// PROJECT: the reflection draws layer 0 only. Detail chunks (city.ts DETAIL_LAYER: cables, clutter, small
-			// modules) are not drawn a second time into the flood mirror.
+			// PROJECT: the reflection draws layer 0 only. clone() copied the main camera's mask (layers 0 and 1), so
+			// the layer-1 budget in main.ts (far chunks, backdrop) and city.ts (detail chunks) never applied before.
 			virtualCamera.layers.set( 0 );
 
 			this.virtualCameras.set( camera, virtualCamera );

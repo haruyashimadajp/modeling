@@ -18,9 +18,9 @@ import { reflector } from './ReflectorNodeRZ.js';
  */
 export const DETAIL_RANGE = 30;
 /**
- * Detail chunks live on this layer only. The main camera enables it (update()); the planar reflection's virtual camera
- * keeps the default mask (layer 0), so detail is not drawn a second time into the flood reflection. Measured at entry,
- * seed 1, Low: the reflection pass was ~45 % of the frame's triangles.
+ * Detail chunks live on this layer only (the same layer main.ts uses for chunks far from the courtyard). The main
+ * camera enables it; the planar reflection's virtual camera draws layer 0 only (ReflectorNodeRZ), so detail is not
+ * drawn a second time into the flood reflection.
  */
 export const DETAIL_LAYER = 1;
 
