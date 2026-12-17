@@ -96,6 +96,7 @@ const ROWS: Record<number, Row> = {
   [MAT.FACADE_PLASTER]: { layer: LAYER.PLASTER, tile: 2.4, tint: E(1, 1, 1), porosity: 0.8, normal: 0.6 },
   [MAT.FACADE_TILE]: { layer: LAYER.MOSAIC, tile: 1.2, tint: E(1, 1, 1), porosity: 0.25 },
   [MAT.PAINTED_WALL]: { layer: LAYER.PLASTER, tile: 2.4, tint: E(0.66, 0.72, 0.64), porosity: 0.3, normal: 0.6 },
+  [MAT.ROOF]: { layer: LAYER.ASPHALT, tile: 2.4, tint: E(1.7, 1.62, 1.55), porosity: 0.55, normal: 0.8 },
 };
 
 export interface UberOptions {
@@ -269,7 +270,7 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   const cavity: N = D.a;
   const up: N = clamp(ng.y, 0, 1);
   const side: N = float(1).sub(an.y);
-  const isFacade: N = id.greaterThanEqual(int(MAT.FACADE_CONCRETE)).and(fac.x.greaterThanEqual(0));
+  const isFacade: N = id.greaterThanEqual(int(MAT.FACADE_CONCRETE)).and(id.lessThanEqual(int(MAT.FACADE_TILE))).and(fac.x.greaterThanEqual(0));
 
   // ---- base albedo / roughness ----
   // Per-face hue for plaster and tile facades (faded paint / tile colour families).
@@ -297,6 +298,19 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   // Two-tone institutional paint: darker glossier dado on the lower 1.1 m of every floor (stair core).
   const dado: N = id.equal(int(MAT.PAINTED_WALL)).and(fract(pw.y.div(3)).lessThan(0.37)).and(side.greaterThan(0.5));
   base = pick(dado, base.mul(vec3(0.42, 0.55, 0.45)), base);
+  // Roofs: bitumen membrane in 1 m rolls with a lighter lap and a tar bead at each seam, square repair patches,
+  // sun-faded tone drifting with the macro noise. (Ponding and moss are added below with the other weathering.)
+  const isRoof: N = id.equal(int(MAT.ROOF));
+  const rx: N = fract(pw.x);
+  const lap: N = smoothstep(0.0, 0.01, rx).mul(smoothstep(0.075, 0.06, rx));
+  const bead: N = smoothstep(0.012, 0.004, abs(rx.sub(0.075)));
+  const pc: N = floor(pw.xz.div(1.6));
+  const ph: N = hash(uint(int(pc.x)).mul(uint(73856093)).bitXor(uint(int(pc.y)).mul(uint(19349663))));
+  const pf2: N = fract(pw.xz.div(1.6));
+  const patchR: N = float(ph.greaterThan(0.78)).mul(smoothstep(0.1, 0.13, min(min(pf2.x, pf2.y), min(float(1).sub(pf2.x), float(1).sub(pf2.y)))));
+  const roofBase: N = base.mul(mix(float(0.8), float(1.25), macro.r)).mul(float(1).add(lap.mul(0.35))).mul(float(1).sub(bead.mul(0.6)))
+    .mul(mix(float(1), mix(float(0.55), float(1.4), fract(ph.mul(9.1))), patchR));
+  base = pick(isRoof, roofBase, base);
   let rough: N = A.a.mul(pick(dado, float(0.6), rowA.z));
 
   // ---- weathering (reads AO only through the abstraction) ----
@@ -386,7 +400,11 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   const groundWet: N = smoothstep(0.6, 0.95, up).mul(smoothstep(1.2, 0.2, pw.y)).mul(0.85);
   const wet: N = clamp(max(ao.sky.mul(mix(float(0.55), float(1), up)), groundWet), 0, 1);
   base = base.mul(mix(float(1), float(1).sub(porosity.mul(0.55)), wet));
-  rough = mix(rough, rough.mul(0.3).add(0.05), wet.mul(0.9));
+  // Wet but drained surfaces keep most of their roughness (wet stone ~0.5-0.65, not a mirror); the glossy water
+  // film is reserved for puddles and the low runoff areas around them (below) and for joints/cavities. Roughness
+  // also drifts with the macro noise so a wet floor is patchy rather than one uniform sheen.
+  rough = mix(rough, rough.mul(0.62).add(0.07), wet.mul(0.85)).mul(mix(float(0.85), float(1.15), macro.b));
+  rough = mix(rough, rough.mul(0.5), float(1).sub(cavity).mul(wet).mul(0.6));
   // Moss holds water but doesn't film over: it stays matte, so it reads as growth rather than another puddle.
   rough = max(rough, mossMask.mul(0.75));
   // Flat roofs (above street level, open to the sky): dark tide-marks of dried ponding and wind-blown dirt.
@@ -397,13 +415,17 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
     .add(texture(ALB, uvR.div(17.3).add(vec2(0.37, 0.61))).depth(int(LAYER.MACRO)).a.mul(0.38)).sub(0.5).div(0.73).add(0.5);
   // No puddles on rubble (its cell-border cavities made tiny neon-catching mirrors); wet rubble stays matte-ish.
   const isRubble: N = id.equal(int(MAT.RUBBLE));
-  const pf: N = puddleField.add(float(1).sub(cavity).mul(0.2)).add(float(1).sub(ao.ambient).mul(0.12));
+  const pf: N = puddleField.add(float(1).sub(cavity).mul(0.2)).add(float(1).sub(ao.ambient).mul(0.05)).add(float(isRoof).mul(0.06)); // roofs pond
   const pondable: N = smoothstep(0.92, 0.98, ng.y).mul(smoothstep(0.35, 0.7, wet)).mul(select(isRubble, float(0), float(1))).mul(float(1).sub(mossMask));
   const puddle: N = smoothstep(0.57, 0.65, pf).mul(pondable);
   // Silt ring just outside each puddle (same field, so it never fills a puddle that rubble or moss suppressed).
   const rim: N = smoothstep(0.5, 0.57, pf).mul(float(1).sub(smoothstep(0.57, 0.65, pf))).mul(pondable);
   base = mix(base, base.mul(vec3(0.55, 0.5, 0.42)), rim.mul(0.6));
   base = mix(base, base.mul(0.35), puddle);
+  // Runoff film: the shallow margin where water collects before it ponds (same field, just below the puddle
+  // threshold), glossy but not a mirror.
+  const runoff: N = smoothstep(0.535, 0.58, pf).mul(float(1).sub(puddle)).mul(pondable);
+  rough = mix(rough, float(0.14), runoff.mul(0.8));
   rough = mix(rough, float(0.025), puddle);
   rough = pick(isRubble, max(rough, float(0.22)), rough);
 

@@ -36,9 +36,11 @@ export const MAT = {
   FACADE_TILE: 21,
   /** Institutional two-tone paint (stair core walls): darker dado band on each floor. */
   PAINTED_WALL: 22,
+  /** Flat roofs and terraces: bitumen membrane with lapped seams (Phase 2 audit: roofs read as facade plaster). */
+  ROOF: 23,
 } as const;
 export type MatId = (typeof MAT)[keyof typeof MAT];
-export const MAT_COUNT = 23;
+export const MAT_COUNT = 24;
 
 export interface Rect {
   x0: number;

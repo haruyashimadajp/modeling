@@ -211,19 +211,34 @@ function asphalt(uv: N): Surface {
 }
 
 function paving(uv: N): Surface {
-  const n = 4;
-  const cell = floor(uv.mul(n));
-  const h = latticeHash(cell.x, cell.y, 31);
-  const jd = min(gridDist(uv.x, n), gridDist(uv.y, n));
-  const joint = smoothstep(0.0075, 0.0035, jd);
-  const chip = smoothstep(0.03, 0.0, jd.sub(worley(uv, 24, 32).x.mul(0.02))).mul(0.6);
+  // Granite setts in running bond: 6 x 8 per 2.4 m tile (40 x 30 cm), each with its own tone, worn crown and
+  // roughness, chipped edges, silted joints ~1.5 cm, and the odd missing sett (a sunken, silt-filled hole).
+  // (Phase 2 audit: 60 cm slabs at uniform roughness read as an interior lobby floor.)
+  const nx = 6;
+  const ny = 8;
+  const row = floor(uv.y.mul(ny));
+  const u = uv.x.mul(nx).add(mod(row, float(2)).mul(0.5));
+  const cx = mod(floor(u), float(nx));
+  const lx = fract(u);
+  const ly = fract(uv.y.mul(ny));
+  const h = latticeHash(cx, row, 31);
+  const h2 = latticeHash(cx, row, 35);
+  const jd = min(min(lx, float(1).sub(lx)).div(nx), min(ly, float(1).sub(ly)).div(ny)); // tile-uv units
+  const wob = worley(uv, 24, 32).x.mul(0.006);
+  const joint = smoothstep(0.0042, 0.0018, jd.sub(wob.mul(0.3)));
+  const chip = smoothstep(0.012, 0.0, jd.sub(wob)).mul(sel(h2.greaterThan(0.5), float(0.7), float(0.25)));
+  const missing = sel(h2.lessThan(0.035), float(1), float(0));
+  const dome = float(1).sub(lx.sub(0.5).mul(lx.sub(0.5)).add(ly.sub(0.5).mul(ly.sub(0.5))).mul(2.2));
   const fine = fbm(uv, 32, 3, 33);
-  const tone = float(0.27).add(h.mul(0.09)).add(fbm(uv, 4, 3, 34).mul(0.04)).add(fine.mul(0.03));
+  const tone = float(0.2).add(h.mul(0.13)).add(fbm(uv, 4, 3, 34).mul(0.03)).add(fine.mul(0.03));
+  const hue = mix(vec3(1.0, 0.97, 0.93), vec3(0.93, 0.96, 1.0), fract(h.mul(7.3)));
+  const silt = vec3(0.07, 0.06, 0.05);
+  const stone = vec3(tone).mul(hue);
   return {
-    albedo: vec3(mix(tone, float(0.09), max(joint, chip.mul(0.5)))).mul(vec3(1.0, 0.98, 0.95)),
-    rough: mix(float(0.82), float(0.95), joint),
-    height: clamp(float(0.62).add(fine.mul(0.06)).add(h.mul(0.06)).sub(joint.mul(0.55)).sub(chip.mul(0.25)), 0, 1),
-    cavity: float(1).sub(max(joint, chip.mul(0.5))),
+    albedo: mix(mix(stone, silt, max(joint, chip.mul(0.6))), silt, missing),
+    rough: mix(mix(float(0.68).add(h2.mul(0.24)).sub(dome.mul(0.08)), float(0.95), joint), float(0.97), missing),
+    height: clamp(float(0.5).add(dome.mul(0.16)).add(fine.mul(0.05)).add(h.mul(0.05)).sub(joint.mul(0.45)).sub(chip.mul(0.2)).sub(missing.mul(0.35)), 0, 1),
+    cavity: float(1).sub(max(max(joint, chip.mul(0.5)), missing.mul(0.8))),
   };
 }
 

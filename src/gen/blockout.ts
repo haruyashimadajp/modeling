@@ -198,7 +198,7 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
     const fam = hash3f(layout.seed, t.id, 77);
     const facMat = t.role === 'annex' || fam < 0.3 ? MAT.FACADE_PLASTER : fam < 0.55 ? MAT.FACADE_TILE : MAT.FACADE_CONCRETE;
     const wallBox = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => {
-      mb.box(x0, y0, z0, x1, y1, z1, facMat, { ...WALL_SEG, skip: ['ny'], facade: true });
+      mb.box(x0, y0, z0, x1, y1, z1, facMat, { ...WALL_SEG, skip: ['ny'], facade: true, matTop: MAT.ROOF });
       cb.box(x0, y0, z0, x1, y1, z1);
     };
     for (let ti = 0; ti < t.tiers.length; ti++) {
@@ -410,7 +410,15 @@ export function buildBlockout(layout: Layout, circ: Circulation, mb: MeshBuilder
       mb.beam([cx - 0.8, y, cz - 0.8], [cx - 0.6, y + 1.5, cz - 0.7], 0.12, 0.12, MAT.RUST);
       mb.beam([cx + 0.8, y, cz - 0.8], [cx + 0.3, y + 0.7, cz - 0.4], 0.12, 0.12, MAT.RUST);
       mb.beam([cx - 0.8, y, cz + 0.8], [cx - 0.7, y + 1.4, cz + 0.7], 0.12, 0.12, MAT.RUST);
-      mb.obox([cx + 0.2, y + rad * 0.85, cz], [0.87, 0.5, 0], [-0.5, 0.87, 0], [0, 0, 1], rad, rad * 0.95, rad, MAT.RUST);
+      // The tank itself: a riveted cylinder (r 0.95 m, 2 m tall) toppled 30 degrees onto its buckled stand, with two
+      // hoop bands and a hatch on the raised end. (A tilted box read as a tent.) Same footprint as before: x cx+0.2
+      // +- 1.32, z cz +- 0.95, up to 2.44 m (the festoon clearance test below relies on it).
+      const tc: V3 = [cx + 0.2, y + 1.1, cz];
+      const td: V3 = [0.5, 0.866, 0];
+      const along = (t: number): V3 => [tc[0] + td[0] * t, tc[1] + td[1] * t, tc[2] + td[2] * t];
+      mb.cyl(along(-1), along(1), 0.95, 16, MAT.RUST);
+      for (const t of [-0.35, 0.35]) mb.cyl(along(t - 0.03), along(t + 0.03), 0.985, 16, MAT.RUST);
+      mb.cyl(along(1), along(1.07), 0.3, 10, MAT.RUST);
       cb.box(cx - rad, y, cz - rad, cx + rad, y + 1.9, cz + rad);
     }
     // Antenna forest: bent masts, cross arms, a dish.

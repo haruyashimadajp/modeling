@@ -6,7 +6,7 @@ import type { ChunkData, Vec3 } from './types';
 import { CHUNK, CHUNK_Y, FLOOR_H } from './types';
 
 const FAR = 48;
-import { dhypot } from './dmath';
+import { dhypot, dsin, dcos } from './dmath';
 
 export type V3 = [number, number, number];
 
@@ -61,7 +61,7 @@ export class MeshBuilder {
   }
 
   /** Raw quad, corners CCW seen from the normal side. */
-  rawQuad(p0: V3, p1: V3, p2: V3, p3: V3, n: V3, mat: number, alive?: number, fac?: [number, number][]): void {
+  rawQuad(p0: V3, p1: V3, p2: V3, p3: V3, n: V3 | V3[], mat: number, alive?: number, fac?: [number, number][]): void {
     const cx = (p0[0] + p1[0] + p2[0] + p3[0]) / 4;
     const cy = (p0[1] + p1[1] + p2[1] + p3[1]) / 4;
     const cz = (p0[2] + p1[2] + p2[2] + p3[2]) / 4;
@@ -71,7 +71,8 @@ export class MeshBuilder {
     for (let k = 0; k < 4; k++) {
       const p = ps[k];
       a.pos.push(p[0], p[1], p[2]);
-      a.nrm.push(n[0], n[1], n[2]);
+      const nk = (Array.isArray(n[0]) ? (n as V3[])[k] : n) as V3;
+      a.nrm.push(nk[0], nk[1], nk[2]);
       const al = alive ?? this.aliveAt(p[0], p[1], p[2]);
       // ao and sky are filled by the AO bake (255 = open until baked)
       a.surf.push(mat, 255, Math.round(al * 255), 255);
@@ -152,6 +153,35 @@ export class MeshBuilder {
     const f = frameAlong(p, q, up);
     if (!f) return;
     this.obox(f.c, f.side, f.up, f.dir, w / 2, h / 2, f.len / 2, mat, alive);
+  }
+
+  /**
+   * Closed cylinder from p to q, radius r, `sides` segments, smooth side normals (tanks, pipes, drums). Uses only
+   * dsin/dcos (dmath), so it stays deterministic.
+   */
+  cyl(p: V3, q: V3, r: number, sides: number, mat: number, o: { caps?: boolean; alive?: number } = {}): void {
+    const f = frameAlong(p, q, Math.abs(q[1] - p[1]) > 0.9 * dhypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) ? [1, 0, 0] : [0, 1, 0]);
+    if (!f) return;
+    const ring: V3[] = [];
+    for (let i = 0; i <= sides; i++) {
+      const a = (2 * Math.PI * i) / sides;
+      const ca = dcos(a);
+      const sa = dsin(a);
+      ring.push([f.side[0] * ca + f.up[0] * sa, f.side[1] * ca + f.up[1] * sa, f.side[2] * ca + f.up[2] * sa]);
+    }
+    const at = (c: V3, d: V3): V3 => [c[0] + d[0] * r, c[1] + d[1] * r, c[2] + d[2] * r];
+    for (let i = 0; i < sides; i++) {
+      const d0 = ring[i];
+      const d1 = ring[i + 1];
+      this.rawQuad(at(p, d0), at(p, d1), at(q, d1), at(q, d0), [d0, d1, d1, d0], mat, o.alive);
+    }
+    if (o.caps !== false) {
+      const nd: V3 = [-f.dir[0], -f.dir[1], -f.dir[2]];
+      for (let i = 0; i < sides; i++) {
+        this.rawQuad(p, at(p, ring[i + 1]), at(p, ring[i]), p, nd, mat, o.alive);
+        this.rawQuad(q, at(q, ring[i]), at(q, ring[i + 1]), q, f.dir, mat, o.alive);
+      }
+    }
   }
 
   finish(): ChunkData[] {
