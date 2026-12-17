@@ -14,6 +14,10 @@ import { reflector } from './ReflectorNodeRZ.js';
 export interface CityScene {
   group: THREE.Group;
   meshes: THREE.Mesh[];
+  /** A/B (debug keys): POM on/off by swapping to a POM-free build of the material (no taps, not just no offset). */
+  setPom(on: boolean): void;
+  /** A/B (debug keys): planar reflection on/off (the reflector only renders while its material is drawn). */
+  setPlanar(on: boolean): void;
   dispose(): void;
 }
 
@@ -29,7 +33,9 @@ export function buildCityScene(
   group.name = 'city';
   // Uber material when the baked texture arrays exist (WebGPU); flat blockout palette on the WebGL2 fallback.
   const material = tex ? createUberMaterial({ tex, time, pomSteps, debugWeather }) : createBlockoutMaterial();
+  let noPom: THREE.Material | null = null;
   const meshes: THREE.Mesh[] = [];
+  const waters: { mesh: THREE.Mesh; on: THREE.Material; off: THREE.Material }[] = [];
   for (const c of city.chunks) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(c.position, 3));
@@ -50,7 +56,8 @@ export function buildCityScene(
   // Water surfaces (flooded courtyard): planar reflection wobbled by rain ripples (rain.ts).
   for (let i = 0; i < city.water.length; i += 5) {
     const [x0, z0, x1, z1, y] = city.water.subarray(i, i + 5);
-    let waterMat: THREE.Material = new THREE.MeshStandardNodeMaterial({ color: new THREE.Color(0.006, 0.008, 0.01), roughness: 0.08, metalness: 0 });
+    const plainWater = new THREE.MeshStandardNodeMaterial({ color: new THREE.Color(0.006, 0.008, 0.01), roughness: 0.08, metalness: 0 });
+    let waterMat: THREE.Material = plainWater;
     if (reflectionScale > 0) {
       // Planar reflection (flat flood water is the one case where it beats SSR: signs off screen still reflect).
       const refl = reflector({ resolutionScale: reflectionScale });
@@ -86,13 +93,23 @@ export function buildCityScene(
     w.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
     w.name = 'water';
     group.add(w);
+    waters.push({ mesh: w, on: waterMat, off: plainWater });
   }
   const backdrop = createBackdrop(city.backdrop);
   group.add(backdrop);
   return {
     group,
     meshes,
+    setPom(on: boolean) {
+      if (!tex || pomSteps <= 0) return;
+      if (!on && !noPom) noPom = createUberMaterial({ tex, time, pomSteps: 0, debugWeather });
+      for (const m of meshes) m.material = on ? material : noPom!;
+    },
+    setPlanar(on: boolean) {
+      for (const w of waters) w.mesh.material = on ? w.on : w.off;
+    },
     dispose() {
+      noPom?.dispose();
       for (const m of meshes) m.geometry.dispose();
       material.dispose();
     },

@@ -26,6 +26,8 @@ import type { PostPipeline } from './post/pipeline';
 
 interface Content {
   lightCount: number;
+  setPom?: (on: boolean) => void;
+  setPlanar?: (on: boolean) => void;
   lightsInView?: () => number;
   update(time: number, dt: number): void;
 }
@@ -169,6 +171,8 @@ async function buildCity(
     lightsInView: () => (cl ? cl.countInView(camera) : pool!.lights.length),
     bakeMs: tex?.bakeMs,
     bakeWaitMs: tex ? bakeWaitMs : undefined,
+    setPom: (on: boolean) => cs.setPom(on),
+    setPlanar: (on: boolean) => cs.setPlanar(on),
     update(time: number, dt: number) {
       simTime.value = time;
       if (fixedCam) {
@@ -256,6 +260,28 @@ async function main(): Promise<void> {
   // eslint-disable-next-line prefer-const
   post = createPostPipeline(renderer, scene, camera, postOptionsFromPreset(preset, TONE_MAPPINGS[params.tm]));
   const stats = params.debug ? new StatsOverlay(renderer, backend, preset.name) : null;
+  // A/B keys (?debug=1): toggle one effect at a time and read its cost in the overlay's per-pass GPU breakdown.
+  //   P POM   R SSR   G GTAO   M planar (mirror) reflection. Each key flips that effect; the overlay lists what is off.
+  //   (Digits 1-7 stay the landmark teleports.)
+  if (stats) {
+    const ab = { pom: true, ssr: true, gtao: true, planar: true };
+    const base = { ssr: post.options.ssr, gtao: post.options.gtao };
+    const show = () => {
+      const off = Object.entries(ab).filter(([, v]) => !v).map(([k]) => k);
+      stats.extra.ab = off.length ? 'OFF: ' + off.join(' ') : 'all on (P POM, R SSR, G GTAO, M planar)';
+    };
+    show();
+    window.addEventListener('keydown', (e) => {
+      const c = content;
+      if (e.code === 'KeyP' && c.setPom) { ab.pom = !ab.pom; c.setPom(ab.pom); }
+      else if (e.code === 'KeyR') { ab.ssr = !ab.ssr; post.rebuild({ ssr: ab.ssr ? base.ssr : 0 }); }
+      else if (e.code === 'KeyG') { ab.gtao = !ab.gtao; post.rebuild({ gtao: ab.gtao ? base.gtao : 0 }); }
+      else if (e.code === 'KeyM' && c.setPlanar) { ab.planar = !ab.planar; c.setPlanar(ab.planar); }
+      else return;
+      stats.resetPasses();
+      show();
+    });
+  }
 
   const onResize = () => {
     camera.aspect = window.innerWidth / window.innerHeight;
@@ -304,7 +330,7 @@ async function main(): Promise<void> {
       content.update(clock.time, clock.dt);
       post.render();
       stats?.frame(clock.frameMs, content.lightCount);
-      if (stats && info.hash) stats.extra = { seed: `${info.seed} (${info.hash})` };
+      if (stats && info.hash) stats.extra.seed = `${info.seed} (${info.hash})`;
       if (params.shot && clock.frame === params.frames && window.__shot && !window.__shot.ready) {
         // Stop rendering so every capture of this page sees the same frame, and wait for the GPU to finish
         // (a GPU stall then surfaces as a timeout here instead of a hung screenshot).
