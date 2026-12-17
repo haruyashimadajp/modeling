@@ -43,13 +43,14 @@ with High rendered once per review round. **No performance number has been measu
 - Uber material: one material, per-vertex material ID → uniform table. Box mapping on axis-aligned faces, triplanar
   blend on oblique surfaces only (deviation, see 4.1). Anti-repetition: a grid-aligned shifted second sample picked
   by a macro mask; aperiodic puddle layout.
-- Weathering: grime (AO, wall bases, storey lines), soot below slab edges, narrow rain streaks from window sills and
-  slab edges, tall water stains, per-bay paint fade, rust, moss in dead zones, weathered roller shutters
+- Weathering: grime (AO, wall bases, storey lines), a soot band below slab edges, rain streaks (8-30 cm, widening)
+  from slab-edge drip points and window-sill ends, tall water stains, per-bay paint fade, rust, per-face metal
+  paint, moss in dead zones and on open roofs, roof tide-marks, puddle silt rings, weathered roller shutters
   (`?debugweather=1` shows the masks). Wetness from sky visibility, puddles with sparse rain ripples (shared with
   the flood, where they wobble the planar reflection), POM at High (8 steps) / Photo (16).
 - Interior mapping on every facade window: rooms with a lamp model, curtains/blinds, silhouettes, fluorescent
-  tubes, lit fraction by zone, broken / boarded / shuttered states. Ground-floor shops have shelving, goods and a
-  counter.
+  tubes, lit fraction by zone, broken / boarded / shuttered states. Ground-floor shops come in three kinds:
+  shelving store, drinks shop (lit coolers), noodle bar (lit menu board).
 - SSR (r187 SSRNode) for wet ground and glass, driven by a reflectivity MRT from the material; planar reflector on
   the flood.
 - AO: (a) 3D AO + sky volume baked in the worker; (b) `surf.y` vertex channel multiplied in (Phase 3 modules write

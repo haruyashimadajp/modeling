@@ -19,7 +19,7 @@ import { rainRipple, rippleFade, footprint } from './rain';
 type N = any;
 const {
   Fn, attribute, uniformArray, texture, vec2, vec3, vec4, float, int, uint, hash, mix, smoothstep, fract,
-  floor, abs, max, min, clamp, sin, dot, normalize, sqrt, cross, select, length, pow, positionWorld, normalWorld,
+  floor, abs, max, min, clamp, sin, dot, normalize, sqrt, cross, select, length, pow, positionWorld, normalWorldGeometry,
   cameraPosition, cameraViewMatrix, If, mrt, output, bool, dFdx, dFdy, packNormalToRGB,
 } = TSL as any;
 const TAU_ = 6.283185307179586;
@@ -121,8 +121,9 @@ class UberMaterial extends THREE.MeshStandardNodeMaterial {
   override setup(builder: N): N {
     const r = builder.renderer;
     const rt = r.getRenderTarget();
-    // Only into the scene pass with its normal + refl attachments (>= 3 targets; TAA-only MRT has 2).
-    this.mrtNode = this.ssrMRT && r.getMRT() !== null && rt !== null && rt.textures.length >= 3 ? this.ssrMRT : null;
+    // Only into the scene pass that carries the normal + refl attachments (not the TAA-only MRT, not the reflector).
+    const pm = r.getMRT();
+    this.mrtNode = this.ssrMRT && pm !== null && pm.has('refl') && rt !== null ? this.ssrMRT : null;
     return super.setup(builder);
   }
 }
@@ -157,7 +158,9 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   const rowC: N = TC.element(id);
   const layer: N = int(rowA.x);
   const pw: N = positionWorld;
-  const ng: N = normalize(normalWorld);
+  // Geometric normal. (TSL's `normalWorld` outside the normal build is the material's own shading normal, so
+  // using it here made every 'geometric' test and the SSR trace normal follow the detail normal.)
+  const ng: N = normalize(normalWorldGeometry);
   const an: N = abs(ng);
   const isY: N = an.y.greaterThan(max(an.x, an.z));
   const isX: N = an.x.greaterThanEqual(an.z).and(isY.not());
@@ -330,21 +333,26 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   const dSill: N = fract(float(0.3).sub(fract(fac.y))).mul(3); // metres below the sill of the window above
   const dEnd: N = min(abs(cxB.sub(float(0.5).sub(wW.mul(0.5)))), abs(cxB.sub(float(0.5).add(wW.mul(0.5))))).mul(1.2);
   const wh: N = hash(uint(int(floor(fac.x))).mul(uint(1597334677)).bitXor(uint(int(floor(fac.y.add(0.7)))).mul(uint(3812015801))).add(uint(int(planeKey))));
-  const eHw: N = mix(float(0.05), float(0.14), wh).mul(dSill.mul(0.2).add(1));
+  // Width from an independent bit of the hash, clamped to the gap between the window end and the bay border so a
+  // track never runs into the neighbouring bay (which hashes differently).
+  const eHw: N = min(mix(float(0.05), float(0.14), fract(wh.mul(13.7))).mul(dSill.mul(0.2).add(1)), float(1).sub(wW).mul(0.6).max(0.02));
   const eLen: N = mix(float(0.8), float(2.6), fract(wh.mul(5.3))).mul(dead.mul(0.6).add(1));
   const sillEnd: N = float(isFacade.and(wh.lessThan(float(0.7).add(dead.mul(0.3)))))
     .mul(pow(float(1).sub(smoothstep(0.0, eHw, dEnd)), 1.5)).mul(float(1).sub(smoothstep(0.0, eLen, dSill)));
   const sillWash: N = float(isFacade.and(abs(cxB.sub(0.5)).lessThan(wW.mul(0.5)))).mul(float(1).sub(smoothstep(0.0, 0.6, dSill))).mul(0.45);
   // Break-up along each track: 1D value noise per column (cheaper than another array fetch).
   const by: N = pw.y.mul(1.3);
-  const bh0: N = hash(uint(int(floor(colX))).mul(uint(668265263)).bitXor(uint(int(floor(by))).mul(uint(374761393))));
-  const bh1: N = hash(uint(int(floor(colX))).mul(uint(668265263)).bitXor(uint(int(floor(by).add(1))).mul(uint(374761393))));
-  const brk: N = mix(bh0, bh1, smoothstep(0.0, 1.0, fract(by)));
+  const brkCol = (cx: N): N => mix(
+    hash(uint(int(cx)).mul(uint(668265263)).bitXor(uint(int(floor(by))).mul(uint(374761393)))),
+    hash(uint(int(cx)).mul(uint(668265263)).bitXor(uint(int(floor(by).add(1))).mul(uint(374761393)))),
+    smoothstep(0.0, 1.0, fract(by)));
+  // Blended across neighbouring columns too, so sill tracks (placed per bay) get no steps at column borders.
+  const brk: N = mix(brkCol(floor(colX)), brkCol(floor(colX).add(1)), smoothstep(0.0, 1.0, fract(colX)));
   const streak: N = max(max(slabStreak, sillEnd), sillWash).mul(mix(float(0.45), float(1), smoothstep(0.15, 0.6, brk)))
     .mul(smoothstep(0.5, 0.8, side))
     // Exposure: sky-visible walls, and every facade (deep courtyard walls read ~0 sky in the voxel volume yet still
     // carry run-off from the storeys above); interiors (painted walls, no facade coordinates) stay clean.
-    .mul(max(smoothstep(0.0, 0.03, ao.sky), float(isFacade)));
+    .mul(max(smoothstep(0.03, 0.2, ao.sky).mul(float(id.notEqual(int(MAT.PAINTED_WALL)))), float(isFacade)));
   // Broad water stains: tall soft blotches (the macro layer's streak channel at 24 m: ~0.7 m wide, metres tall).
   const stain: N = smoothstep(0.62, 0.85, macro.g).mul(side).mul(float(0.45).add(dead.mul(0.4)));
   const grime: N = clamp(grimeAO.add(grimeBase).add(ledge).add(soot).add(float(1).sub(cavity).mul(0.3)).add(dead.mul(0.12)), 0, 0.85);
@@ -376,17 +384,19 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
   rough = mix(rough, rough.mul(0.3).add(0.05), wet.mul(0.9));
   // Moss holds water but doesn't film over: it stays matte, so it reads as growth rather than another puddle.
   rough = max(rough, mossMask.mul(0.75));
-  // Flat roofs and ledges: dark tide-marks of dried ponding and wind-blown dirt (the stain channel, up faces).
-  base = mix(base, base.mul(vec3(0.5, 0.47, 0.42)), smoothstep(0.5, 0.78, macro.g).mul(up).mul(smoothstep(0.7, 0.95, ao.sky)).mul(0.7));
+  // Flat roofs (above street level, open to the sky): dark tide-marks of dried ponding and wind-blown dirt.
+  base = mix(base, base.mul(vec3(0.5, 0.47, 0.42)), smoothstep(0.5, 0.78, macro.g).mul(up).mul(smoothstep(0.7, 0.95, ao.sky)).mul(smoothstep(2.5, 5.0, pw.y)).mul(0.7));
   // Two incommensurate scales (one rotated) so the puddle layout never visibly repeats along an alley.
   const uvR: N = vec2(uvW.x.mul(0.8).sub(uvW.y.mul(0.6)), uvW.x.mul(0.6).add(uvW.y.mul(0.8)));
   const puddleField: N = texture(ALB, uvW.div(7.5)).depth(int(LAYER.MACRO)).a.mul(0.62)
     .add(texture(ALB, uvR.div(17.3).add(vec2(0.37, 0.61))).depth(int(LAYER.MACRO)).a.mul(0.38)).sub(0.5).div(0.73).add(0.5);
   // No puddles on rubble (its cell-border cavities made tiny neon-catching mirrors); wet rubble stays matte-ish.
   const isRubble: N = id.equal(int(MAT.RUBBLE));
-  const puddle: N = smoothstep(0.57, 0.65, puddleField.add(float(1).sub(cavity).mul(0.2)).add(float(1).sub(ao.ambient).mul(0.12)))
-    .mul(smoothstep(0.92, 0.98, ng.y)).mul(smoothstep(0.35, 0.7, wet)).mul(select(isRubble, float(0), float(1))).mul(float(1).sub(mossMask));
-  const rim: N = smoothstep(0.5, 0.57, puddleField).mul(float(1).sub(puddle)).mul(smoothstep(0.92, 0.98, ng.y)).mul(smoothstep(0.35, 0.7, wet));
+  const pf: N = puddleField.add(float(1).sub(cavity).mul(0.2)).add(float(1).sub(ao.ambient).mul(0.12));
+  const pondable: N = smoothstep(0.92, 0.98, ng.y).mul(smoothstep(0.35, 0.7, wet)).mul(select(isRubble, float(0), float(1))).mul(float(1).sub(mossMask));
+  const puddle: N = smoothstep(0.57, 0.65, pf).mul(pondable);
+  // Silt ring just outside each puddle (same field, so it never fills a puddle that rubble or moss suppressed).
+  const rim: N = smoothstep(0.5, 0.57, pf).mul(float(1).sub(smoothstep(0.57, 0.65, pf))).mul(pondable);
   base = mix(base, base.mul(vec3(0.55, 0.5, 0.42)), rim.mul(0.6));
   base = mix(base, base.mul(0.35), puddle);
   rough = mix(rough, float(0.025), puddle);
@@ -481,10 +491,10 @@ export function createUberMaterial(o: UberOptions): THREE.MeshStandardNodeMateri
       const dx: N = fract(hit.x.mul(3));
       const cooler: N = isDrinks.and(onBack).and(hit.y.greaterThan(0.08)).and(hit.y.lessThan(0.82));
       const coolerGlass: N = cooler.and(dx.greaterThan(0.06)).and(dx.lessThan(0.94)).and(hit.y.greaterThan(0.11)).and(hit.y.lessThan(0.79));
-      const bh: N = hash(uint(int(floor(hit.x.mul(36)))).mul(uint(7919)).add(uint(int(floor(hit.y.mul(7)))).mul(uint(104729))));
+      const btl: N = hash(uint(int(floor(hit.x.mul(36)))).mul(uint(7919)).add(uint(int(floor(hit.y.mul(7)))).mul(uint(104729))).add(uint(int(roomH.mul(4096)))));
       const bottle: N = fract(hit.y.mul(7)).lessThan(0.7).and(fract(hit.x.mul(36)).lessThan(0.6));
-      const bottleCol: N = select(bh.lessThan(0.35), vec3(0.9, 0.25, 0.15), select(bh.lessThan(0.6), vec3(0.3, 0.75, 0.35),
-        select(bh.lessThan(0.8), vec3(0.95, 0.75, 0.3), vec3(0.4, 0.55, 0.95))));
+      const bottleCol: N = select(btl.lessThan(0.35), vec3(0.9, 0.25, 0.15), select(btl.lessThan(0.6), vec3(0.3, 0.75, 0.35),
+        select(btl.lessThan(0.8), vec3(0.95, 0.75, 0.3), vec3(0.4, 0.55, 0.95))));
       const coolerEmit: N = pick(bottle, bottleCol.mul(0.55), vec3(0.75, 0.9, 1.0)).mul(0.9);
       room = pick(cooler, vec3(0.04), room);
       // Noodle bar: a lit menu board high on the back wall, rows of text.

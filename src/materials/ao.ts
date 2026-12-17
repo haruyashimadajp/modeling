@@ -10,7 +10,7 @@ import * as THREE from 'three/webgpu';
 import * as TSL from 'three/tsl';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-const { attribute, float, texture3D, positionWorld, normalWorld, vec3, clamp, smoothstep, max } = TSL as any;
+const { attribute, float, texture3D, positionWorld, normalWorldGeometry, vec3, clamp, smoothstep, max } = TSL as any;
 
 export interface AOSample {
   /** Ambient occlusion for indirect light (0 = occluded .. 1 = open). Includes the large-scale sky term. */
@@ -49,7 +49,7 @@ export function useAOVolume(v: { origin: [number, number, number]; cell: number;
   const origin = vec3(...v.origin);
   const size = vec3(nx * v.cell, ny * v.cell, nz * v.cell);
   setAOSource(() => {
-    const p = positionWorld.add(normalWorld.mul(0.55));
+    const p = positionWorld.add(normalWorldGeometry.mul(0.55)); // geometric normal: air in front of the wall
     const s = texture3D(tex, clamp(p.sub(origin).div(size), 0, 1));
     // Above the volume everything is open.
     const above = smoothstep(origin.y.add(size.y).sub(2), origin.y.add(size.y), positionWorld.y);

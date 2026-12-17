@@ -196,7 +196,7 @@ function plaster(uv: N): Surface {
 }
 
 function asphalt(uv: N): Surface {
-  const w = worley(uv, 140, 21);
+  const w = worley(uv, 96, 21); // ~5 texels per stone at Low (512 px), so the bake doesn't alias
   const stone = smoothstep(0.42, 0.25, w.x).mul(sel(w.z.greaterThan(0.45), float(1), float(0)));
   const fine = fbm(uv, 48, 2, 22);
   const patch = smoothstep(0.15, 0.2, fbm(uv, 2, 3, 23)); // repair patches: blacker, smoother
@@ -273,8 +273,8 @@ function rust(uv: N): Surface {
   // Pits only in clusters (fbm mask), each a different size, so the sheet doesn't read as a cheese grater.
   const cluster = smoothstep(0.05, 0.35, fbm(uv, 3, 3, 63));
   const pit = smoothstep(w.z.mul(0.14).add(0.06), 0.02, w.x).mul(cluster).mul(0.7);
-  // Vertical run-off: orange streaks (8 columns x 1 row lattice -> long tracks down the tile).
-  const run = smoothstep(0.55, 0.85, pnoise2(uv, 24, 2, 64).mul(0.5).add(0.5)).mul(0.6);
+  // Vertical run-off: orange streaks (24 x 2 lattice -> long tracks down the tile; value noise in 0..1).
+  const run = smoothstep(0.55, 0.85, pnoise2(uv, 24, 2, 64)).mul(0.6);
   const col = mix(vec3(0.3, 0.12, 0.04), vec3(0.11, 0.05, 0.03), a.mul(0.5).add(0.5));
   return {
     albedo: mix(col, vec3(0.42, 0.18, 0.05), run).mul(float(1).sub(pit.mul(0.45))),

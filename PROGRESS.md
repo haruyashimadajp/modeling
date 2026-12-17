@@ -365,9 +365,12 @@ level with neighbouring facades and lamp pools ~4.8:1 against slabs, Low reflect
   same tile at the same scale, shifted by a per-block offset that keeps grids aligned, picked by a 24 m macro mask;
   puddles from two incommensurate (one rotated) scales. Heavy selects are branchless (`pick()`), see review below.
 - **Weathering** reads AO only through `src/materials/ao.ts`: grime in occluded areas, at wall bases and above
-  storey lines; soot below slab edges; narrow rain streaks hanging from window sills and slab edges (own length
-  and width each, denser in dead zones, sky-gated); tall water stains; per-bay paint fade; rust on metal from
-  cavities/edges; moss on up-facing surfaces and wet streaks in dead zones; weathered roller shutters. Two-tone
+  storey lines; a soot band of varying depth below slab edges; rain streaks 8-30 cm wide that widen as they run,
+  from slab-edge drip points and both ends of window sills plus a wash under the sill (own length each, denser
+  and longer in dead zones; on every facade, on other walls only where the sky term reaches); tall water stains;
+  per-bay paint fade; rust on metal from cavities/edges; per-face paint on metal; moss on up-facing surfaces,
+  open roofs and wet streaks in dead zones (matte, no puddles on it); tide-marks on roofs, silt rings around
+  puddles; weathered roller shutters (five paints, rust band on the bottom rail). Two-tone
   institutional paint in the stair core. `?debugweather=1` shows the masks.
 - **Wetness and puddles**: wetness from sky visibility (rain exposure) plus street-level runoff; porosity
   darkening, roughness drop; puddles in low cavities on flat ground (not on rubble) with sparse animated rain
@@ -378,8 +381,9 @@ level with neighbouring facades and lamp pools ~4.8:1 against slabs, Low reflect
   1 floor x 3.6 m, hashed wall colours, floor/ceiling, back-wall furniture and occasional silhouettes, one point
   lamp per room (tungsten / fluorescent / TV) with inverse-square falloff, Lambert and edge darkening; curtains and
   blinds in the glass plane; fluorescent tubes drawn on the ceiling; lit fraction from the zone's "alive" value;
-  broken, boarded and shuttered states. Ground floors are shops (tall glazing with shelving, goods and a counter,
-  no TV light) or shutters. The Phase 1 placeholder shopfront panels are gone.
+  broken, boarded and shuttered states. Ground floors are shops or shutters; three shop kinds (shelving store,
+  drinks shop with lit glass-door coolers, noodle bar with a high counter and a lit menu board), no curtains,
+  blinds, silhouettes or TV light in shops. The Phase 1 placeholder shopfront panels are gone.
 - **Reflections**: SSR (r187 SSRNode) for wet ground and glass outside the courtyard, driven by a per-pixel
   reflectivity/roughness MRT the uber material writes; the flood keeps the planar reflector (unlit mirror +
   fresnel). Sky environment map (PMREM of the sky dome) for glossy env reflections.
@@ -542,9 +546,9 @@ Art (A), on a clean-export set of 81e5d9f (round-2 engineering fixes included). 
   streak and grime darkening.
 - [A maj N1] Purple confetti in the entry foreground puddle. Ripple amplitude 0.16 -> 0.06 and rings fade below
   ~8 px did not change it: the speckle was SSR's roughness-blurred hit mask on rougher wet ground. -> SSR weight
-  fades out between roughness 0.15 and 0.4 (the analytic specular still shows the wet sheen there), and SSR/GTAO
-  trace a normal pulled 70 % back to the geometric one (8-bit packed full-strength detail normals scattered the
-  half-res rays). Mostly gone; a fringe remains at one puddle edge.
+  fades out between roughness 0.15 and 0.4 (the analytic specular still shows the wet sheen there). Mostly gone; a
+  fringe remains at one puddle edge. (This entry first also claimed SSR/GTAO now trace a normal pulled 70 % back
+  to the geometric one; round 3 found that had no effect, see below.)
 - [A maj N2] Rooftop floor didn't read as a dead roof -> moss on sky-exposed flat roofs outside dead zones too,
   lighter and more saturated moss albedo, moss stays matte (no puddles on moss), dried ponding tide-marks and dirt
   on up faces, a silt ring around puddles. Under the roof's pink sign and warm lamps the moss reads as darker
@@ -569,6 +573,32 @@ Art (A), on a clean-export set of 81e5d9f (round-2 engineering fixes included). 
   minor, deferred (bulb geometry is Phase 3 props).
 - Shader check after the fixes: 15 material texture fetches at Low (unchanged; ~1.5k lines for the whole fragment
   shader incl. lighting), every dpdx/dpdy/fwidth at function scope. `npm run test:gen` passes on all seeds.
+
+### Phase 2 review round 3 (final)
+Fresh pair on commit f0bd9d1 (engineer on the code; art on a clean-export render set of the same commit).
+
+Engineer (B): 0 critical, 1 major, 9 minor. tsc clean; `test:gen` all 8 seeds pass, forbidden-Math check clean.
+- [B maj] `ng` was `normalize(normalWorld)`, which in r187 is the material's shading normal outside the normal
+  build, so the round-2 "trace normal pulled back to the geometric one" was the shading normal mixed with itself
+  (the speckle fix came from the roughness fade alone), every "geometric" test (box/triplanar axis, puddle and rim
+  flatness, fresnel, interior frame) followed the detail normal, and the chain depending on it was generated twice
+  -> `ng = normalWorldGeometry` (also for the AO volume's 0.55 m offset in ao.ts).
+- [B min] Puddle silt rim filled whole puddle disks where rubble or moss suppressed the puddle -> the rim uses the
+  puddle's own field and the same pondable mask.
+- [B min] Rust run-off remapped value noise as if it were signed (orange wash over ~85 % of the sheet) -> fixed;
+  comment corrected.
+- [B min] Streak break-up stepped at 45 cm column borders and sill-end streaks ran past their bay -> break-up
+  blended across columns; sill-end width from its own hash bit, clamped to the window-end-to-bay-border gap.
+  Sill streaks without a window above (~8 % of bays): deferred (Known issues).
+- [B min] Non-facade sky gate had become a near-step (stair-core walls by openings could streak) -> ramp 0.03-0.2
+  and painted walls excluded.
+- [B min] Roof tide-marks also hit open streets -> gated to above 2.5-5 m like the roof moss.
+- [B min] MRT guard by attachment count -> `getMRT().has('refl')`.
+- [B min] Asphalt aggregate at 140 cells/tile aliased in the 512 px bake -> 96.
+- [B min] Every drinks shop showed the same bottles; sill streak presence and width from the same hash -> room
+  term added; width from an independent hash bit.
+- [B min] Stale docs (What was built, HANDOFF section 3, CONTINUE state; bake times labelled as final) -> updated;
+  bake re-measured on the final commit below.
 
 ## Decisions
 
