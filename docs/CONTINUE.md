@@ -1,20 +1,26 @@
-# Continuing Phase 2 in a new session
+# Continuing the build in a new session
 
-For a new implementation session taking over from where the previous one stopped. It covers what is done, what is
-still open, how to run the review loop, and the traps the previous session hit. `PROGRESS.md` has the full review
-logs; `docs/HANDOFF-phase-2.md` is the report for the planning session; `PLAN.md` is the spec.
+For a new implementation session taking over from where the previous one stopped: what is done, what is still open,
+how to run the review loop, and the traps hit so far. `PROGRESS.md` has the full review logs; `docs/HANDOFF-*.md`
+are the reports for the planning session; `PLAN.md` is the spec (owner decisions D1-D9 are in its Changelog).
+**Keep this file current at every milestone.**
 
 Branch: `ccr-10568e85-q1jczq` (push only there; no PRs unless the owner asks). three.js is pinned at 0.187.0.
-State at the time of writing: Phase 2 is finished (code at `4be4d14`, docs and final shots in the commits after it).
 
 ## 1. Where things stand
 
-- **Phase 1.5**: done; three review rounds closed it.
-- **Phase 2**: done; three review rounds (logs in `PROGRESS.md`, "Phase 2 review round 1/2/3"), acceptance status in
-  `PROGRESS.md` "Acceptance (Phase 2)", final shots in `docs/shots/phase-2/`, handoff in
-  `docs/HANDOFF-phase-2.md` (complete). What is left of the look is listed under "Known issues" in `PROGRESS.md`.
-- The next step belongs to the owner / planning session: the decisions in HANDOFF section 7 and the Mac checks in
-  section 6. Keep this file as the how-to and trap list for the next implementation session.
+- **Phases 0-2 and 1.5**: done (`docs/HANDOFF-phase-0-1.md`, `docs/HANDOFF-phase-2.md`).
+- **Owner audit of Phases 1.5-2** (reply after commit 01f7443): decisions D1-D9 recorded in `PLAN.md`; Part A closes
+  Phase 2, Part B is Phase 3.
+- **Part A (close Phase 2)**:
+  - A1 done (2abda58): per-frame GPU time, per-pass breakdown, A/B keys P/R/G/M.
+  - A2 done (db892ad): P2 granite setts + patchy wetness, P3 bitumen roofs (`MAT.ROOF`) + cylinder tank, P4 (entry
+    shopfront = drinks shop seen from the side, fixed in 4be4d14).
+  - A3 in progress: D6 render set from db892ad (scratch `rv7`, incl. High POM A/B pair market/entry) -> one fresh
+    art reviewer (final round for Phase 2) -> fix criticals; Phase 3/4 majors go to Known issues.
+  - A4 open: acceptance status (D5 replaces criterion 4), final shots `--phase=2` at 1280x720, HANDOFF decisions =
+    "decided by owner, see PLAN Changelog", push.
+- **Part B (Phase 3)**: not started.
 
 ## 2. Owner's standing instructions (still in force)
 
@@ -50,10 +56,15 @@ the previous session on 16-frame renders only, not by a reviewer.
 
 ## 3. Next steps
 
-Phase 2 is closed. For a later phase, follow the same loop: implement, check renders, then review rounds per the
-protocol above (fresh engineer + art pair each round, up to three), acceptance status, final shots with `--phase=N`
-(`docs/shots/phase-N/*.jpg`, ≤ ~300 KB each), a handoff in the same format as `docs/HANDOFF-phase-2.md`, push, and a
-short final report.
+1. Finish A3/A4 (above).
+2. Phase 3 (PLAN §5.2, §5.3, §3.4; owner's Part B): D7 facade layout first (generator-owned cell grid -> per-cell
+   data the shader reads; irregular grids; real window geometry within ~20 m of the route), then the module library
+   (instanced, AO layer (b) baked per variant into surf.y or an instance attribute), cables (kept out of the AO
+   volume occluders), the Phase 3 known issues (tarp sag/backlight, festoon bulbs, backdrop near row, dark lower
+   collapse), an automated §3.4 detail count in test:gen, D5/D9 measurements (tris/draws per view).
+3. Phase 3 review rounds per D6 (fresh engineer + art pair, up to 3), acceptance, `docs/shots/phase-3/`,
+   `docs/HANDOFF-phase-3.md` (D5 load time, tris/draws per view, Mac check steps with URLs and the P/R/G/M keys),
+   push, short report.
 
 ## 4. How to run things
 
@@ -63,8 +74,8 @@ short final report.
   --height=360] [--nohash] [--extra='k=v']`. PNGs land in `tmp/` (gitignored). Each prints mean luma and an info
   JSON (genMs, bakeMs, bakeWaitMs, draws, lights). Views: entry, courtyard, collapse, market, stairwell, bridge,
   rooftop. `--scene=textures` shows the baked layers.
-- Timing in this container (software WebGPU, 4 cores): ~6 s per 1280x720 Low frame now; a 64-frame view ~6-8 min,
-  a full protocol set (15 shots) ~1-1.5 h **if nothing else uses the CPU**. Any other render or test running at
+- Timing in this container (software WebGPU, 4 cores): ~6 s per 1280x720 Low frame; a full protocol set ~45 min
+  at 1280x720 **if nothing else uses the CPU** (less at the D6 review size, 960x540). Any other render or test running at
   the same time roughly doubles it. Run the set in the background and don't render or test meanwhile.
 - Clean-export render set (what the previous session used; adjust paths):
 
@@ -72,12 +83,18 @@ short final report.
       git archive HEAD | tar -x -C $S && ln -s "$PWD/node_modules" $S/node_modules
       # $S/run.sh:
       cd "$(dirname "$0")"; export VITE_CACHE_DIR="$PWD/.vite-cache"; O=$PWD/out
-      node tools/shoot.mjs --preset=low --seed=1 --frames=64 --pngdir=$O/s1 > $O/s1.log 2>&1
-      node tools/shoot.mjs --preset=low --seed=2 --frames=24 --views=entry,courtyard,collapse --pngdir=$O/s2 > $O/s2.log 2>&1
-      node tools/shoot.mjs --preset=low --seed=3 --frames=24 --views=entry,courtyard,collapse --pngdir=$O/s3 > $O/s3.log 2>&1
-      node tools/shoot.mjs --preset=high --seed=1 --frames=24 --views=courtyard,market --pngdir=$O/high > $O/high.log 2>&1
+      W="--width=960 --height=540"   # D6 review size; final shots stay 1280x720 (--phase=N)
+      node tools/shoot.mjs --preset=low --seed=1 --frames=64 $W --pngdir=$O/s1 > $O/s1.log 2>&1
+      node tools/shoot.mjs --preset=low --seed=2 --frames=24 $W --views=entry,courtyard,collapse --pngdir=$O/s2 > $O/s2.log 2>&1
+      node tools/shoot.mjs --preset=low --seed=3 --frames=24 $W --views=entry,courtyard,collapse --pngdir=$O/s3 > $O/s3.log 2>&1
+      node tools/shoot.mjs --preset=high --seed=1 --frames=24 $W --views=courtyard --pngdir=$O/high > $O/high.log 2>&1
       echo done > $O/DONE
 
+- Debug overlay (`?debug=1`): per-frame GPU time and a per-pass breakdown (scene, shadow, planar refl, ssr, gtao,
+  bloom, traa, output, compute) from an InspectorBase subclass in `src/core/stats.ts`; A/B keys P (POM), R (SSR),
+  G (GTAO), M (planar reflection). `tmp/stats.mjs`-style Playwright scripts can read `#stats` headless.
+- Load time (D5): page load to first frame = generation + AO volume + material bake + shader compile; the shot info
+  JSON has genMs, bakeMs, bakeWaitMs, compileMs, firstFrameMs.
 - Bake time: run a cheap view 3x at Low and 2x at High (`--views=rooftop --frames=2 --width=640 --height=360`)
   and read `bakeMs` / `bakeWaitMs` from the info JSON, on an otherwise idle machine.
 - Shader inspection (do this after any uber-material change): temporarily expose

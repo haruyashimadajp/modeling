@@ -80,6 +80,13 @@ The generator must guarantee that each landmark exists and that you can walk fro
 
 Select with `?preset=low|medium|high`. Photo mode is entered at runtime.
 
+- **Material resolution** (D4): 512 px at Low, 1024 px at Medium and High. Photo uses 2048 px, baked when photo mode
+  is entered (Phase 7), not at load.
+- **Budgets from Phase 3 on** (D9), checked by the owner at each handoff: Medium has no dropped frames at 60 Hz in
+  `entry` and `market` (frame time ≤ 16.7 ms); High reaches ≥ 30 fps in `courtyard` without dynamic resolution. If
+  High misses it after Phase 3, propose which effect to scale down at High (POM steps, SSR resolution, reflection
+  resolution) from per-pass numbers. TAAU dynamic resolution is not pulled forward to hide cost (Phase 8).
+
 ## 5. Systems
 
 ### 5.1 Generation pipeline (worker, deterministic)
@@ -89,7 +96,7 @@ Select with `?preset=low|medium|high`. Photo mode is entered at runtime.
   1. Layout: tower footprints, alleys, courtyard, landmark placement.
   2. Massing: heights, setbacks, floor slabs, the collapse cut.
   3. Circulation: stairs, catwalks, bridges, plus a walkability check.
-  4. Facade per floor and bay.
+  4. Facade per floor and bay (D7, see §5.2): the generator owns the layout.
   5. Kitbash props.
   6. Cables.
   7. Signage.
@@ -97,13 +104,24 @@ Select with `?preset=low|medium|high`. Photo mode is entered at runtime.
   9. Colliders.
 - Each stage reads the zone gradient from §3.2 (an "alive" value from 0 to 1, by height and tower).
 - Output is split into **spatial chunks** of 12 m × 24 m (height) × 12 m (changed from ~8 m cubes, see Changelog). Each chunk is merged geometry with per-vertex material ID, AO, and weathering attributes. Instanced props are separate.
-- Show a progress bar. Target: full generation in under 15 s on an M1.
+- Show a progress bar. **Load target** (D5, replaces the separate 3 s bake criterion): from page load to the first
+  frame (generation, AO volume, material bake and shader compile together) ≤ 15 s on an M1 at Medium. Measure the
+  headless equivalent at every phase and report it.
 
 ### 5.2 Kitbash module library (code-generated)
 
 - **Structure:** window frames (several styles), iron balcony cages, shutters, AC units with brackets, water tanks, vertical pipes and drains, conduit runs, junction boxes, meters, ladders, fire escapes, railings, corrugated awnings, scaffolding, tarps, antennas, satellite dishes.
 - **Clutter:** crates, bins, bags, cans, bottles, buckets, a few scooters, signs lying on the ground, rubble chunks, rebar, broken glass.
 - Each module has a few parametric variants. Prefer instancing or BatchedMesh for repeated modules.
+- **Facade ownership** (D7): the generator decides, for every face, a grid of cells (bays × floors) and assigns each
+  cell, in priority order: (1) sign reservations (composition-critical; Phase 1 placement logic), (2) windows with
+  their state (lit / dark / broken / boarded / shuttered / shop type), (3) modules (AC units, cages, pipes …),
+  (4) plain wall. The shader does not invent windows from its own hash: it reads the generator's per-cell data
+  (vertex attribute or per-face data texture), so geometry modules and the material never disagree and the layout
+  stays deterministic under the dmath rule. The grid itself breaks the "modern block" look: per-tower bay widths,
+  irregular floor heights where towers were extended, infilled balconies, mismatched window sizes within a face.
+  Within ~20 m of the walk route windows get real geometry (recessed opening, frame, sill, a glass plane carrying
+  the interior mapping); further away the flush procedural window is the LOD.
 
 ### 5.3 Cables
 
@@ -114,11 +132,13 @@ Select with `?preset=low|medium|high`. Photo mode is entered at runtime.
 
 - **One uber TSL material.** A per-vertex material ID indexes texture arrays. This keeps draw calls low.
 - Procedural textures (albedo, normal, roughness, height) are **baked once at load** with compute shaders into texture arrays. Do not evaluate heavy noise per pixel every frame.
-- Use triplanar or box mapping in world space so generated geometry needs no UVs.
+- World-space mapping so generated geometry needs no UVs (D1): box mapping on axis-aligned faces, true triplanar
+  only on oblique surfaces.
 - **AO has three layers** (must be in place before Phase 3 starts):
   1. Large-scale sky visibility and occlusion: a coarse 3D volume (about 1 m cells) over the footprint, baked at load (CPU or compute), sampled in the material. Its cost doesn't depend on vertex count. (The per-vertex structural bake may stay while the volume is built.)
   2. Local AO for kitbash modules: baked once per module variant in the module's local space and carried by its instances. Cost scales with variant count, not instance count.
-  3. Contact detail: GTAO in screen space.
+  3. Contact detail: GTAO in screen space. (D2) It is applied to the lit result at 65 % with a per-material weight
+     (0 on emitters), not to indirect light only: an artistic choice for a night scene lit by local emitters.
   From Phase 2 on, materials read AO through **one abstraction** (a single node/function), so the source can change without touching the weathering code.
 - Weathering masks combine AO (through that abstraction), an up-facing term, height, and the zone value to drive:
   - streaks under windows and AC units
@@ -126,12 +146,17 @@ Select with `?preset=low|medium|high`. Photo mode is entered at runtime.
   - grime at the base of walls
   - moss and green growth on up-facing surfaces in dead zones
 - **Wetness:** everything exposed to rain is darker, with lower roughness. Puddle masks on the ground (from noise plus low points) are mirror-smooth and carry animated ripple normals.
-- Parallax occlusion mapping on the ground, brick, and tile in High and Photo.
+- Parallax occlusion mapping (D8): always on at Photo (16 steps). At High (8 steps) it stays only if the per-pass GPU
+  numbers show it costs ≤ ~10 % of the High frame or an A/B shot pair (`?pom=0` vs default, market and entry) shows a
+  visible difference at walking distance; otherwise it is turned off at High. `?pom=0` keeps working.
 - **Interior mapping** (fake rooms seen through windows) on all windows. Rooms are lit or dark by zone, and some have curtains or silhouettes. This matters a lot for facades.
 
 ### 5.5 Lighting
 
 - **Hundreds of lights.** Use r187's `examples/jsm/lighting/ClusteredLighting.js` (Forward+ clustered shading, handles the reflector's nested render). Every generated light is live; the old fixed light pool is only a fallback (`?lights=pool`, and the WebGL2 path). Neon signs are emissive meshes, each approximated by one or more point lights or line lights.
+- **Direct-light roughness floor** (D3): the uber lighting model clamps roughness to ≥ 0.35 for punctual lights (they
+  stand in for area sources) until Phase 4. Phase 4 adds proper specular for area and line lights
+  (representative-point or LTC) for neon and tubes, then removes the floor.
 - Only a few lights cast shadows: street lamps, one sweeping searchlight in the distant sky, and a hero light per landmark. Everything else relies on AO.
 - **Sky and ambient:** the city-glow sky dome, and a low-resolution irradiance volume or probes baked at load so emissive colour bleeds into the surroundings. If there is no time for this, use per-zone ambient tints.
 - Flicker: sign tubes and fluorescent lights flicker at random, and some are dead.
@@ -210,11 +235,13 @@ The building agent works in a cloud container **without a GPU**.
 - Phase 0 must establish a working headless path. Try Chromium flags for software WebGPU (SwiftShader/Dawn); if that fails, use the WebGL2 fallback at the Low preset. Document whatever works in the README.
 - `npm run shoot -- --preset=low --seed=1` renders all seven viewpoints to `docs/shots/<phase>/`. Look at every screenshot yourself after each phase and fix what looks wrong before moving on.
 - Real performance and High/Photo quality are judged by the owner on a Mac. Keep every expensive feature behind a preset flag so a regression can be switched off.
-- **Review protocol** (independent art + engineering reviewers after each phase):
-  - Seed 1: all seven views at 64 frames.
-  - Seeds 2 and 3: entry, courtyard and collapse at 24 frames.
-  - One High-preset shot every round.
-  - Reviewers render from a clean export of HEAD (`git archive HEAD`), never the live working tree.
+- **Review protocol** (independent art + engineering reviewers after each phase; D6):
+  - Review render sets at 960×540: seed 1 all seven views at 64 frames; seeds 2 and 3 entry, courtyard and collapse
+    at 24 frames; one High-preset shot every round. Final phase shots stay at 1280×720.
+  - Rendered once from a clean export of HEAD (`git archive HEAD`), never the live working tree; both reviewers
+    judge the same set.
+  - Review rounds may be combined (e.g. the last round of one phase and the first of the next), as long as each
+    reviewer's report is logged separately in `PROGRESS.md`.
 
 ## 9. Phases
 
@@ -283,3 +310,20 @@ Changes after the Phase 0-1 handoff, as decided by the owner:
 - Accepted without a PLAN text change: planar reflection for the courtyard flood water (SSR for other wet ground).
   Reversed-Z depth is on again (Phase 1.5 fixed the reflector for reversed depth), so the fallback rule "no thin
   offset geometry for decals" is not needed.
+
+After the Phase 1.5-2 audit (owner decisions D1-D9):
+
+- D1 (§5.4): box mapping with triplanar only on oblique surfaces, accepted.
+- D2 (§5.4): GTAO on the lit result at 65 % with a per-material weight, accepted (artistic choice for the night scene).
+- D3 (§5.5): the 0.35 direct-light roughness floor stays until Phase 4, which adds area/line-light specular
+  (representative point or LTC) and then removes it.
+- D4 (§4): material resolution 1024 px at Medium/High; Photo 2048 px, baked on entering photo mode (Phase 7).
+- D5 (§5.1): one load target replaces the 3 s bake criterion: page load to first frame ≤ 15 s on an M1 at Medium;
+  the headless equivalent is measured and reported every phase.
+- D6 (§8): review renders at 960×540, final shots at 1280×720; shared render sets and combined rounds accepted with
+  separately logged reports.
+- D7 (§5.1, §5.2): the generator owns the facade layout (cell grid with sign reservations, windows + state, modules,
+  wall); the shader reads per-cell data; irregular grids; real window geometry within ~20 m of the route.
+- D8 (§5.4): POM always on at Photo; at High decided from per-pass GPU numbers and an A/B shot pair.
+- D9 (§4): performance budgets from Phase 3 on (Medium 60 Hz without drops in entry/market, High ≥ 30 fps in
+  courtyard without dynamic resolution); TAAU stays in Phase 8.
