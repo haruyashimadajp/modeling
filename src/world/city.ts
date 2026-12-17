@@ -77,7 +77,7 @@ export function buildCityScene(
       // Unlit: the mirror already carries every light's highlight; an analytic GGX lobe on top doubled them
       // (star-shaped hotspots) and showed lights the reflection correctly hides behind walls.
       const m = new THREE.MeshBasicNodeMaterial();
-      m.colorNode = vec3(0.004, 0.005, 0.006).add(refl.rgb.mul(mix(float(0.25), float(0.75), fres)).mul(vec3(0.9, 0.95, 1.0)))
+      m.colorNode = vec3(0.004, 0.005, 0.006).add(refl.rgb.mul(mix(float(0.18), float(0.6), fres)).mul(vec3(0.9, 0.95, 1.0)))
         .add(vec3(0.012, 0.01, 0.016).mul(crest));
       waterMat = m;
     }
